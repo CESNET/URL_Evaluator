@@ -14,6 +14,7 @@ scheduler:
   evaluator2urlhaus: {hour: 12, minute: 30}
   evaluator2misp: {hour: 12, minute: 30}
   evaluator2misp_bysource: {hour: 12, minute: 30}
+  evaluator2misp_sightings: {hour: 0, minute: 30}
 
 max_age_inactive: 30
 max_age_invalid: 7

@@ -235,7 +235,7 @@ def no_sleep(request, monkeypatch):
 
 BIN_MODULES = (
     "evaluator", "activity_scanner", "db_cleaner", "evaluator2misp",
-    "evaluator2misp_bysource", "evaluator2urlhaus", "honeynetasia2evaluator",
+    "evaluator2misp_bysource", "evaluator2misp_sightings", "evaluator2urlhaus", "honeynetasia2evaluator",
     "tpot2evaluator", "warden2evaluator",
 )
 

@@ -381,7 +381,7 @@ def test_sync_without_malicious_urls_does_not_touch_misp(evaluator2misp_mod, mis
     misp.update_event.assert_not_called()
 
 
-def test_sightings_of_urls_seen_yesterday(evaluator2misp_mod, misp, db):
+def test_sightings_of_urls_seen_yesterday(evaluator2misp_sightings_mod, misp, db):
     # no freeze_time: pysqlite3 cannot bind freezegun's FakeDate (the query parameter is a date object)
     today = datetime.now(timezone.utc).date()
     yesterday = (today - timedelta(days=1)).isoformat()
@@ -390,7 +390,7 @@ def test_sightings_of_urls_seen_yesterday(evaluator2misp_mod, misp, db):
     insert_url(db, "http://today.test/", classification="malicious", last_seen=today.isoformat())
     insert_url(db, "http://harmless.test/", classification="harmless", last_seen=yesterday)
 
-    evaluator2misp_mod.add_yesterdays_sightings(misp, db)
+    evaluator2misp_sightings_mod.add_yesterdays_sightings(misp, db)
 
     assert sorted(c.args[0]["value"] for c in misp.add_sighting.call_args_list) == [
         "http://miner.test/", "http://yesterday.test/"]
