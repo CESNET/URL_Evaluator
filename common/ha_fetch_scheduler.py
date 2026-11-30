@@ -163,6 +163,24 @@ def fetch_unfinished_results(db, config, checked_since=None):
     return stats
 
 
+class _FetchJobRunsAsDebug(logging.Filter):
+    """
+    APScheduler logs every run of a job at INFO ("Running job ...", "Job ...
+    executed successfully"), for FetchJob once a minute. Its records are
+    turned into DEBUG ones, kept only when the APScheduler logger allows DEBUG;
+    warnings (e.g. a skipped run) and the other jobs' records are kept.
+    """
+
+    def filter(self, record):
+        if record.levelno == logging.INFO and "FetchJob.run" in record.getMessage():
+            record.levelno, record.levelname = logging.DEBUG, "DEBUG"
+            return logging.getLogger(record.name).isEnabledFor(logging.DEBUG)
+        return True
+
+
+_FETCH_JOB_RUNS_AS_DEBUG = _FetchJobRunsAsDebug()
+
+
 class FetchJob:
     """
     APScheduler job running fetch_due_results() every POLL_SECONDS with its
@@ -180,6 +198,7 @@ class FetchJob:
 
     def schedule(self, scheduler):
         """Register the job in an APScheduler `scheduler`."""
+        logging.getLogger("apscheduler.executors.default").addFilter(_FETCH_JOB_RUNS_AS_DEBUG)
         scheduler.add_job(self.run, "interval", seconds=POLL_SECONDS)
 
     def run(self):

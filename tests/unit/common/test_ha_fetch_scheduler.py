@@ -328,3 +328,27 @@ def test_unfinished_fetch_error_is_counted_and_next_is_fetched(http_mock, config
 
     assert ha_fetch_scheduler.fetch_unfinished_results(db, config) == {"failed": 1, "found": 1}
     assert (_row(db, failing)[0], _row(db, other)[0]) == ("pending", "done")
+
+
+def test_fetch_job_runs_are_logged_as_debug(config, caplog):
+    import logging
+    from apscheduler.schedulers.background import BackgroundScheduler
+    from common import ha_fetch_scheduler
+
+    ha_fetch_scheduler.FetchJob(config).schedule(BackgroundScheduler())
+    executor_log = logging.getLogger("apscheduler.executors.default")
+    caplog.set_level(logging.INFO)
+
+    executor_log.info('Running job "FetchJob.run (trigger: interval[0:01:00])"')
+    executor_log.info('Running job "activity_scanner (trigger: cron[hour=\'12\'])"')
+    executor_log.warning('Run time of job "FetchJob.run" was missed by 0:00:05')
+
+    records = [r for r in caplog.records if r.name == executor_log.name]
+    assert [(r.levelname, r.getMessage()[:20]) for r in records] == [
+        ("INFO", 'Running job "activit'), ("WARNING", 'Run time of job "Fet')]
+
+    caplog.clear()
+    caplog.set_level(logging.DEBUG, logger=executor_log.name)  # restored after the test
+    executor_log.info('Running job "FetchJob.run (trigger: interval[0:01:00])"')
+    assert [r.levelname for r in caplog.records if r.name == executor_log.name] == ["DEBUG"]
+
