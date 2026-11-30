@@ -133,3 +133,5 @@ dmypy.json
 notes_commands_cheat_sheet/
 helper_dev_notes_scripts_etc/
 .claude/
+# Server logs synced locally (logsync-url-evaluator service)
+logs/
