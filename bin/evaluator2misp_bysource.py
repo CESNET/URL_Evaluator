@@ -163,9 +163,11 @@ def create_object(db_row):
     return new_object
 
 
-def load_sources(db):
+def load_sources(db, urls):
     """
-    url -> set of the sources (MISP events) it belongs to: the honeynet that
+    url -> set of the sources (MISP events) it belongs to, for the exported
+    `urls` only (the parents they were downloaded from are still followed in
+    the whole DB): the honeynet that
     observed it (observations.honeynet, e.g. 'CESNET Hugo' for url_source
     'Warden'), else its url_source. A URL found in downloaded content
     ('URL content') belongs to the sources of the URL it was downloaded from.
@@ -190,7 +192,7 @@ def load_sources(db):
                 result |= resolve(parent, seen | {parent})
         return result
 
-    return {url: resolve(url, {url}) for url in direct}
+    return {url: resolve(url, {url}) for url in urls}
 
 
 def sync_urls(misp, db):
@@ -200,8 +202,6 @@ def sync_urls(misp, db):
       - update 'to_ids' flags based on URL activity
       - delete outdated records
     """
-
-    sources = load_sources(db)
 
     # Load all malicious/miner URLs from the DB
     cutoff_date = (date.today() - timedelta(days=config.misp_max_age)).strftime("%Y-%m-%d")
@@ -231,6 +231,7 @@ def sync_urls(misp, db):
         logger.info("No malicious URLs")
         return
     logger.info(f"Found {len(rows)} malicious URLs, updating MISP objects...")
+    sources = load_sources(db, [row[0] for row in rows])
 
     # Group DB records by source
     db_urls_by_source = {}
