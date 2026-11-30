@@ -135,3 +135,5 @@ helper_dev_notes_scripts_etc/
 .claude/
 # Server logs synced locally (logsync-url-evaluator service)
 logs/
+
+Q&A.md
