@@ -53,8 +53,8 @@ fi
 # 3. Reštart bežiacich služieb v Supervisorovi
 echo "Restarting running Supervisor services..."
 
-# Zoznam bežiacich služieb zistených zo statusu (activity_scanner, db_cleaner, evaluator, honeynetasia2evaluator, tpot2evaluator, warden2evaluator)
-SERVICES="activity_scanner db_cleaner evaluator honeynetasia2evaluator tpot2evaluator warden2evaluator"
+# Zoznam bežiacich služieb zistených zo statusu (vrátane MISP exportérov)
+SERVICES="activity_scanner db_cleaner evaluator honeynetasia2evaluator tpot2evaluator warden2evaluator evaluator2misp evaluator2misp_bysource evaluator2misp_sightings"
 
 for service in $SERVICES; do
     echo "Restarting $service..."
