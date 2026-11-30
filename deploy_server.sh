@@ -50,7 +50,26 @@ if [ "$GUI_ONLY" -eq 1 ]; then
     exit 0
 fi
 
-# 3. Reštart bežiacich služieb v Supervisorovi
+# 3. Pridanie nových služieb: .ini z repozitára, ktoré v Supervisore ešte nie sú
+#    (existujúce .ini sa neprepisujú, môžu mať úpravy pre server)
+SUPERVISOR_CONF_DIR=/etc/url_evaluator/supervisord.conf.d
+NEW_SERVICES=0
+for ini in ./install/supervisord.conf.d/*.ini; do
+    target="$SUPERVISOR_CONF_DIR/$(basename "$ini")"
+    if [ ! -e "$target" ]; then
+        echo "Adding new Supervisor service $(basename "$ini" .ini)..."
+        sudo cp "$ini" "$target"
+        sudo chown url_evaluator:url_evaluator "$target"
+        NEW_SERVICES=1
+    fi
+done
+if [ "$NEW_SERVICES" -eq 1 ]; then
+    # reread načíta nové .ini, update ich pridá a spustí
+    supervisorctl reread
+    supervisorctl update
+fi
+
+# 4. Reštart bežiacich služieb v Supervisorovi
 echo "Restarting running Supervisor services..."
 
 # Zoznam bežiacich služieb zistených zo statusu (vrátane MISP exportérov)
@@ -66,7 +85,7 @@ echo "All running Supervisor services were restarted."
 sudo systemctl restart httpd
 echo "httpd was restarted"
 
-# 4. Zobrazenie aktuálneho statusu všetkých služieb
+# 5. Zobrazenie aktuálneho statusu všetkých služieb
 echo "========================================="
 supervisorctl status
 echo "========================================="
