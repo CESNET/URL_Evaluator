@@ -626,6 +626,7 @@
                                 <form class="ha-submit-form" method="post"
                                       action="{{ url_for('sandbox_submit', content_id=e.content_id) }}"
                                       onsubmit="return confirm('Submit this sample to Hybrid Analysis? The sample and its report will be public.');">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="hidden" name="url" value="{{ url.url }}">
                                     <input type="hidden" name="show" value="{{ show or '' }}">
                                     <select name="environment_id" title="Analysis environment">
@@ -690,6 +691,7 @@
     <div class="buttons">
         {% if url.evaluated == 'yes' and not is_anon %}
         <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="submit" class="reevaluate-btn btn-style" value="Re-evaluate">
         </form>
         {% endif %}

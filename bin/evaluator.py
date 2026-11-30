@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(
 from common.config import Config
 from common.db import SQLiteWrapper
 from common.utils import is_valid, extract_commands, process_new_session, mark_source_urls_malicious
+from common import http_fetch
 try:
     from common import content_store
 except Exception:
@@ -190,7 +191,7 @@ def search_for_nested_urls(content, src_url):
         return
 
 
-def _record_fetch(url, response, content_id=None, fetched_at=None, fetch_error=None):
+def _record_fetch(url, response, content_id=None, fetched_at=None, fetch_error=None, source_ip=None):
     """
     Persist one row of connection metadata for the given HTTP response.
 
@@ -206,7 +207,7 @@ def _record_fetch(url, response, content_id=None, fetched_at=None, fetch_error=N
             url,
             content_id=content_id,
             fetched_at=fetched_at,
-            source_ip=content_store.resolve_source_ip(url),
+            source_ip=source_ip,
             status_code=getattr(response, "status_code", None),
             response_headers=dict(getattr(response, "headers", {}) or {}),
             fetch_error=fetch_error,
@@ -378,7 +379,7 @@ class Content(NamedTuple):
     """
     sha1: Optional[str]
     body: Optional[bytes]
-    size: Optional[str]  # Content-Length header, set also when the body is too large
+    size: Optional[str]  # Content-Length header; for a too large body also the bytes read before the cap
     mime: Optional[str]  # Content-Type header, or detected by libmagic
 
 
@@ -387,6 +388,9 @@ NO_CONTENT = Content(None, None, None, None)
 
 def _fetch_and_store_content(url):
     """Download `url` once, store the payload and log the fetch.
+
+    The download is bounded (common.http_fetch: max_file_size cap, deadline
+    for the whole download, public destinations only).
 
     Side effects (all best-effort, never breaking classification):
       - records a download_observation row (timestamp, source IP, status code,
@@ -401,48 +405,43 @@ def _fetch_and_store_content(url):
     """
     fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
-        response = requests.get(url, stream=True, proxies=proxies, timeout=10)
+        fetched = http_fetch.fetch(url, config, proxies)
     except requests.exceptions.RequestException as e:
         # No response at all -- still log the attempt so the Content tab can say why.
         _record_fetch(url, None, content_id=None, fetched_at=fetched_at,
                       fetch_error=content_store.fetch_error_from_exception(e) if content_store else None)
         raise
-    with response:
-        if not response.ok:
-            _record_fetch(url, response, content_id=None, fetched_at=fetched_at, fetch_error="http_error")
-            return NO_CONTENT
-        content_size = response.headers.get('Content-Length')
-        if content_size is not None and not content_size.isdigit():
-            logger.debug(f"Ignoring invalid Content-Length {content_size!r} of {url}")
-            content_size = None
-        if content_size is not None and int(content_size) / (1024 ** 2) > config.max_file_size:
-            _record_fetch(url, response, content_id=None, fetched_at=fetched_at, fetch_error="oversized")
-            return Content(None, None, content_size, None)
+    response = fetched.response
+    if fetched.body is None:
+        _record_fetch(url, response, content_id=None, fetched_at=fetched_at, fetch_error=fetched.error,
+                      source_ip=fetched.source_ip)
+        if fetched.error == "oversized":
+            return Content(None, None, str(fetched.size), None)
+        return NO_CONTENT
+    body = fetched.body
 
-        # Determine file type
-        file_type = ""
-        if "content-type" in response.headers:
-            file_type = response.headers['content-type'].split(";")[0]
-        else:
-            try:
-                file_type = magic.from_buffer(response.content, mime=True)
-            except Exception as e:
-                logger.debug(f"Couldn't determine file type: {e}")
+    # Determine file type
+    file_type = ""
+    if "content-type" in response.headers:
+        file_type = response.headers['content-type'].split(";")[0]
+    else:
+        try:
+            file_type = magic.from_buffer(body, mime=True)
+        except Exception as e:
+            logger.debug(f"Couldn't determine file type: {e}")
 
-        body = response.content
-        if not body:
-            _record_fetch(url, response, content_id=None, fetched_at=fetched_at, fetch_error="empty_body")
-            return Content(None, None, content_size, file_type)
+    # Search the downloaded content for new URLs
+    if file_type in ["application/x-sh", "application/x-shellscript", "text/plain", "text/x-shellscript", "text/x-sh"]:
+        search_for_nested_urls(body, url)
 
-        # Search the downloaded content for new URLs
-        if file_type in ["application/x-sh", "application/x-shellscript", "text/plain", "text/x-shellscript", "text/x-sh"]:
-            search_for_nested_urls(body, url)
+    # Persist the raw payload (deduplicated) and log the fetch metadata
+    content_id, fetch_error = _store_downloaded_content(url, body, file_type, fetched_at)
+    _record_fetch(url, response, content_id=content_id, fetched_at=fetched_at, fetch_error=fetch_error,
+                  source_ip=fetched.source_ip)
 
-        # Persist the raw payload (deduplicated) and log the fetch metadata
-        content_id, fetch_error = _store_downloaded_content(url, body, file_type, fetched_at)
-        _record_fetch(url, response, content_id=content_id, fetched_at=fetched_at, fetch_error=fetch_error)
-
-        return Content(hashlib.sha1(body).hexdigest(), body, content_size, file_type)
+    content_size = response.headers.get('Content-Length')
+    return Content(hashlib.sha1(body).hexdigest(), body, content_size if content_size and content_size.isdigit() else None,
+                   file_type)
 
 
 MB_ATTEMPTS = 3      # tries per lookup when MalwareBazaar is temporarily unavailable
@@ -582,9 +581,10 @@ def evaluate_url(url):
     """
     Evaluation pipeline (bin/README.md):
     1. Validity check (is_valid)
-    2. Download and store the content, always (_fetch_and_store_content:
+    2. Global same-domain threshold (check_domain_threshold, deletes flood
+       URLs -- before the download, so a flood costs no requests)
+    3. Download and store the content, always (_fetch_and_store_content:
        Magika classification + Hybrid Analysis SHA-256 lookup of new content)
-    3. Global same-domain threshold (check_domain_threshold, deletes flood URLs)
     4. URLhaus blacklist
     5. MalwareBazaar lookup of the content's SHA-1
     6. VirusTotal URL lookup
@@ -603,6 +603,11 @@ def evaluate_url(url):
         return result
     logger.debug("OK")
 
+    logger.debug("Checking domain threshold")
+    if check_domain_threshold(url):
+        return None
+    logger.debug("OK")
+
     # Always download & analyze content for the newly processed URL (even when
     # the URL is already decided by the blacklist / VT below), so the Content
     # tab has a sample + fetch history. Network-level errors only mark it
@@ -616,11 +621,6 @@ def evaluate_url(url):
         # Not a network error: the URL may be reachable, evaluate it without content.
         logger.warning(f"Failed to download content of {url}: {type(e).__name__}: {e}")
         content = NO_CONTENT
-
-    logger.debug("Checking domain threshold")
-    if check_domain_threshold(url):
-        return None
-    logger.debug("OK")
 
     logger.debug("Checking evaluation blacklist")
     if is_blacklisted(url):

@@ -65,17 +65,21 @@ class SQLiteWrapper:
         return self.cursor
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, immediate=False):
         """
         Run the enclosed execute() / record_classification() calls in a single
         transaction: committed when the block ends, rolled back as a whole if
         it raises. Unlike execute_many, results of the individual statements
         (lastrowid, rowcount, fetched rows) stay available inside the block.
+
+        `immediate` takes the write lock at the start (BEGIN IMMEDIATE), so a
+        check made by a read in the block still holds when the block writes
+        (other processes cannot write in between).
         """
         if self.in_transaction:
             yield self
             return
-        self.conn.execute("BEGIN")
+        self.conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
         self.in_transaction = True
         try:
             yield self

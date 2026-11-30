@@ -10,7 +10,6 @@ Mocked: external HTTP APIs (responses), PyMISP (MagicMock), warden_client
 
 import importlib
 import os
-import socket
 import sys
 import time
 
@@ -138,21 +137,16 @@ FAKE_IP = "192.0.2.1"  # TEST-NET-1, never routable
 
 
 @pytest.fixture(autouse=True)
-def fake_dns(monkeypatch):
+def fake_peer_ip(monkeypatch):
     """
-    socket.gethostbyname (content_store.resolve_source_ip) answers FAKE_IP for
-    every host except localhost, so tests never send real DNS queries.
-    Returns the list of resolved host names.
+    Responses mocked by `responses` have no socket, so http_fetch.peer_ip()
+    (the source IP of a download) answers FAKE_IP for them; real servers
+    (pytest-httpserver) keep their real address. Overridden (disabled) by
+    tests/unit/common/test_http_fetch.py.
     """
-    calls = []
-    real = socket.gethostbyname
-
-    def _gethostbyname(host):
-        calls.append(host)
-        return real(host) if host in ("localhost", "127.0.0.1") else FAKE_IP
-
-    monkeypatch.setattr(socket, "gethostbyname", _gethostbyname)
-    return calls
+    from common import http_fetch
+    real = http_fetch.peer_ip
+    monkeypatch.setattr(http_fetch, "peer_ip", lambda response: real(response) or FAKE_IP)
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +287,8 @@ def web_app(config, monkeypatch, fake_misp):
     monkeypatch.setattr(pymisp, "PyMISP", lambda *args, **kwargs: fake_misp)
     sys.modules.pop("web.main", None)
     module = importlib.import_module("web.main")
-    module.app.config.update(TESTING=True)
+    # Forms are posted without a token; CSRF itself is tested in tests/web/test_csrf.py
+    module.app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
     yield module
     sys.modules.pop("web.main", None)
 

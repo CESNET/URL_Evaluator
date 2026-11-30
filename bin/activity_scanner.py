@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(
 from common.config import Config
 from common.db import SQLiteWrapper
 from common.utils import is_valid
+from common import http_fetch
 try:
     from common import content_store
 except Exception:
@@ -67,12 +68,13 @@ def _count(key, n=1):
         run_stats[key] += n
 
 
-def _record_daily_fetch(db, url, response, body, fetched_at, fetch_error=None):
+def _record_daily_fetch(db, url, response, body, fetched_at, fetch_error=None, source_ip=None):
     """
     Daily re-verification: deduplicate the returned payload, write a
     download_observation row and let the helper flag whether the content
-    changed since the previous fetch. `fetch_error` is the reason the request
-    itself failed (no response); other no-content reasons are derived here.
+    changed since the previous fetch. `fetch_error` is the reason no body was
+    downloaded when known; other no-content reasons are derived here.
+    `source_ip` is the address the response came from.
     """
     if content_store is None:
         logger.warning("Content store module not available, skipping daily fetch record for %s", url)
@@ -121,7 +123,7 @@ def _record_daily_fetch(db, url, response, body, fetched_at, fetch_error=None):
             url,
             content_id=content_id,
             fetched_at=fetched_at,
-            source_ip=content_store.resolve_source_ip(url),
+            source_ip=source_ip,
             status_code=getattr(response, "status_code", None),
             response_headers=dict(getattr(response, "headers", {}) or {}),
             fetch_error=fetch_error,
@@ -141,24 +143,24 @@ def _record_daily_fetch(db, url, response, body, fetched_at, fetch_error=None):
 
 def _fetch(thread_id, url):
     """
-    GET `url` (body only up to max_file_size). Returns (status, response,
-    body, fetch_error): any request error means 'inactive'.
+    GET `url` (bounded by common.http_fetch: max_file_size, download_timeout,
+    public destinations only). Returns (status, response, body, fetch_error,
+    source_ip): any request error means 'inactive'.
     """
     try:
-        with requests.get(url, stream=True, proxies=proxies, timeout=10) as r:
-            if not r.ok:
-                return "inactive", r, None, None
-            size = r.headers.get("Content-Length")
-            if size and size.isdigit() and int(size) / (1024 ** 2) > config.max_file_size:
-                return "active", r, None, "oversized"
-            try:
-                return "active", r, r.content, None
-            except Exception:
-                logger.warning(f"Thread {thread_id}: Could not read response body for {url}, skipping content-change detection")
-                return "active", r, None, "body_unreadable"
+        fetched = http_fetch.fetch(url, config, proxies)
     except requests.exceptions.RequestException as e:
         logger.debug(f"Thread {thread_id}: {type(e).__name__} for {url}, marking as inactive")
-        return "inactive", None, None, content_store.fetch_error_from_exception(e) if content_store else None
+        return "inactive", None, None, content_store.fetch_error_from_exception(e) if content_store else None, None
+    r = fetched.response
+    if fetched.error == "blocked_destination":
+        # Not requested at all (or the answer was dropped): its activity is unknown.
+        return "inactive", r, None, fetched.error, fetched.source_ip
+    if r is None or not r.ok:
+        return "inactive", r, None, None, fetched.source_ip
+    if fetched.error == "body_unreadable":
+        logger.warning(f"Thread {thread_id}: Could not read response body for {url}, skipping content-change detection")
+    return "active", r, fetched.body, fetched.error, fetched.source_ip
 
 
 def thread_func(thread_id, run_id, urls):
@@ -186,10 +188,10 @@ def thread_func(thread_id, run_id, urls):
 def _scan_url(db, thread_id, url, current_status, last_active):
     """Fetch one URL, record the download and update its status."""
     fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    new_status, resp, body, fetch_error = _fetch(thread_id, url)
+    new_status, resp, body, fetch_error, source_ip = _fetch(thread_id, url)
 
     # Daily content-change detection / history (best effort)
-    _record_daily_fetch(db, url, resp, body, fetched_at, fetch_error)
+    _record_daily_fetch(db, url, resp, body, fetched_at, fetch_error, source_ip)
 
     logger.debug(f'Thread {thread_id}: Updating DB record for {url}')
     if new_status == "active":

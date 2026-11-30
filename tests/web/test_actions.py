@@ -186,7 +186,9 @@ def test_download_stored_sample_as_attachment(web_client, db, content_dir):
 
     assert response.status_code == 200 and response.data == b"#!/bin/sh\necho hi\n"
     assert response.headers["Content-Disposition"] == f"attachment; filename={sha256[:24]}.bin"
-    assert response.mimetype == "application/x-sh"
+    # never the Content-Type of the attacker's server
+    assert response.mimetype == "application/octet-stream"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
 
 
 def test_download_unknown_sample_is_404(web_client):
@@ -289,7 +291,9 @@ def test_submit_with_hybrid_analysis_disabled(make_config, monkeypatch, fake_mis
     monkeypatch.setenv("URL_EVALUATOR_CONFIG", config._test_path)
     monkeypatch.setattr(pymisp, "PyMISP", lambda *args, **kwargs: fake_misp)
     sys.modules.pop("web.main", None)
-    client = importlib.import_module("web.main").app.test_client()
+    app = importlib.import_module("web.main").app
+    app.config.update(WTF_CSRF_ENABLED=False)
+    client = app.test_client()
     insert_url(db, URL)
     content_id = insert_content(db, b"x", content_dir=content_dir)
 
@@ -320,3 +324,22 @@ def test_bulk_classify_url_with_quote_and_its_source(web_client, db):
 
     assert response.status_code == 302
     assert row(db, url)[0] == "malicious" and row(db, src)[0] == "malicious"
+
+
+@pytest.mark.parametrize("config_path, error", [
+    (lambda make_config: make_config(flask_secret_key="!!! CHANGE THIS !!!")._test_path, RuntimeError),
+    (lambda make_config: "/nonexistent/config.yaml", FileNotFoundError),  # no fallback to the repo config
+])
+def test_gui_refuses_to_start_with_unusable_config(make_config, monkeypatch, fake_misp, config_path, error):
+    import importlib
+    import sys
+
+    import pymisp
+    monkeypatch.setenv("URL_EVALUATOR_CONFIG", config_path(make_config))
+    monkeypatch.setattr(pymisp, "PyMISP", lambda *args, **kwargs: fake_misp)
+    sys.modules.pop("web.main", None)
+    try:
+        with pytest.raises(error):
+            importlib.import_module("web.main")
+    finally:
+        sys.modules.pop("web.main", None)

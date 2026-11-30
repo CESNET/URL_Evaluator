@@ -445,14 +445,35 @@ def check_content_outcome(db, config, content_id, sha256, force=False):
                                       "http_status": result["http_status"],
                                       "error": result["error"]}
             result = previous
-        info["hybrid_analysis"] = result
-        db.execute("UPDATE content SET sandbox_info = ? WHERE id = ?", (json.dumps(info), content_id))
+        _store_lookup(db, content_id, result)
         if outcome == "checked" and result.get("tested"):
             finish_submissions(db, sha256, result)
         return result, outcome
     except Exception as e:
         logger.warning(f"Could not store Hybrid Analysis result for content {content_id}: {e}")
         return None, "failed"
+
+
+def _store_lookup(db, content_id, result):
+    """
+    Write `result` into ``sandbox_info.hybrid_analysis`` of the content row in
+    a single statement, other keys untouched: the row is shared by web,
+    evaluator (with its FetchJob thread) and activity_scanner, and a lookup
+    takes up to 30 s, so a read-modify-write of the whole JSON would undo a
+    submission stored meanwhile. A 404 keeps the ``stale`` flag that such a
+    submission set (its report is not ready yet).
+    """
+    db.execute(
+        """
+        UPDATE content SET sandbox_info = json_set(
+            COALESCE(sandbox_info, '{}'), '$.hybrid_analysis',
+            CASE WHEN ? = 404 AND json_extract(sandbox_info, '$.hybrid_analysis.stale')
+                 THEN json_set(json(?), '$.stale', json('true'))
+                 ELSE json(?) END)
+        WHERE id = ?
+        """,
+        (result.get("http_status"), json.dumps(result), json.dumps(result), content_id),
+    )
 
 
 def submit_file(config, file_path, sha256, environment_id, comment=None):
@@ -602,10 +623,20 @@ def submit_content(db, config, content_id, file_path, sha256, user, environment_
     """
     if not is_enabled(config):
         return None, "skipped"
+    reservation = None
     try:
-        previous = latest_submission(db, sha256)
-        if previous and previous["status"] in _ACTIVE_SUBMISSION_STATUSES:
-            return previous, "already_submitted"
+        # Reserve the submission ('pending' row) before the lookup and the
+        # upload (up to ~150 s): a concurrent submit_content() of the same hash
+        # (another analyst, evaluator) then sees it and does not submit again.
+        with db.transaction(immediate=True):
+            previous = latest_submission(db, sha256)
+            if previous and previous["status"] in _ACTIVE_SUBMISSION_STATUSES:
+                return previous, "already_submitted"
+            reservation = db.execute(
+                "INSERT INTO sandbox_submissions (content_id, sha256, sandbox_name, submitted_at, "
+                "submitted_by, status) VALUES (?, ?, ?, ?, ?, 'pending')",
+                (content_id, sha256, SANDBOX_NAME, datetime.now(timezone.utc).isoformat(timespec="seconds"), user),
+            ).lastrowid
 
         lookup, outcome = check_content_outcome(db, config, content_id, sha256, force=True)
         if outcome == "skipped":
@@ -619,26 +650,34 @@ def submit_content(db, config, content_id, file_path, sha256, user, environment_
                              comment=getattr(config, "ha_submit_comment", None))
         if result is None:
             return None, "skipped"
+        reservation_id, reservation = reservation, None  # sent: the row stays whatever follows
         ok = result["error"] is None
         # The report is fetched 10, 20 and 30 min after the submission (ha_fetch_scheduler).
         next_fetch_at = (scheduled_fetch_at(config, result["submitted_at"], datetime.fromisoformat(result["submitted_at"]))
                          if ok else None)
         db.execute(
-            "INSERT INTO sandbox_submissions (content_id, sha256, sandbox_name, submitted_at, "
-            "submitted_by, status, report_url, next_fetch_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (content_id, sha256, SANDBOX_NAME, result["submitted_at"], user,
-             "pending" if ok else "error", result["sample_url"], next_fetch_at),
+            "UPDATE sandbox_submissions SET submitted_at = ?, status = ?, report_url = ?, next_fetch_at = ? "
+            "WHERE id = ?",
+            (result["submitted_at"], "pending" if ok else "error", result["sample_url"], next_fetch_at, reservation_id),
         )
-        row = db.execute("SELECT sandbox_info FROM content WHERE id = ?", (content_id,)).fetchone()
-        info = _load_sandbox_info(row[0] if row else None)
-        info["hybrid_analysis_submission"] = result
-        # The sample gets a report soon -- make every evaluator /
-        # activity_scanner run query the hash again instead of reusing the 404
-        # (kept until a report is found, see check_content_outcome()).
-        if ok and info.get("hybrid_analysis"):
-            info["hybrid_analysis"]["stale"] = True
-        db.execute("UPDATE content SET sandbox_info = ? WHERE id = ?", (json.dumps(info), content_id))
+        # Only this key is written (see _store_lookup). The sample gets a
+        # report soon -- make every evaluator / activity_scanner run query the
+        # hash again instead of reusing the 404 (kept until a report is found,
+        # see check_content_outcome()); json_set does nothing without a lookup.
+        db.execute(
+            "UPDATE content SET sandbox_info = json_set(COALESCE(sandbox_info, '{}'), "
+            "'$.hybrid_analysis_submission', json(?)"
+            + (", '$.hybrid_analysis.stale', json('true')" if ok else "") + ") WHERE id = ?",
+            (json.dumps(result), content_id),
+        )
         return result, "submitted" if ok else "submit_failed"
     except Exception as e:
         logger.warning(f"Could not submit content {content_id} to Hybrid Analysis: {e}")
         return None, "submit_failed"
+    finally:
+        # Nothing was uploaded: drop the reservation.
+        if reservation is not None:
+            try:
+                db.execute("DELETE FROM sandbox_submissions WHERE id = ?", (reservation,))
+            except Exception as e:
+                logger.warning(f"Could not remove the reserved Hybrid Analysis submission {reservation}: {e}")

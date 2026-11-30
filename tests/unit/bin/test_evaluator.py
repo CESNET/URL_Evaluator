@@ -654,8 +654,11 @@ def test_malicious_url_of_flooded_domain_is_evaluated(make_config, init_bin, htt
 
     assert ev.process_url(URL)["classification"] == "malicious"
 
-    assert db.execute("SELECT url, evaluated FROM urls").fetchall() == [(URL, "yes")]  # the others were deleted
-    assert ev.next_url() is None  # not picked again forever
+    # The others were deleted; the URL found in its content (downloaded after
+    # the threshold check) waits for its own evaluation and threshold check.
+    assert db.execute("SELECT url, evaluated FROM urls ORDER BY url").fetchall() == [
+        (URL, "yes"), ("http://evil.test/bins/x86", "no")]
+    assert ev.next_url() != URL  # not picked again forever
 
 
 # --- VirusTotal ---

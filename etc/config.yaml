@@ -44,6 +44,13 @@ db_vacuum: true
 
 # Max size of downloaded content
 max_file_size: 100 # MB
+# Max time of the whole download of a URL (connect + body); a server sending
+# its body endlessly or very slowly is cut off after it
+download_timeout: 60 # seconds
+# Download also URLs whose host (or a redirect, or the answering peer) is a
+# private / special-purpose IP address (localhost, 10.0.0.0/8, 169.254.169.254, ...).
+# Keep false in production: such a URL would expose an internal service in the GUI.
+allow_private_destinations: false
 
 # How often should evaluation blacklist be updated
 bl_update_time: 15 # minutes
@@ -69,8 +76,7 @@ warden_filter:
 # Events not matching any source will be ignored
 warden_sources:
   "CESNET Hugo":
-    "Node.SW": "Cowrie with Warden Filer"
-    "Node.SW": "hugo-cowrie"
+    "Node.SW": "Cowrie with Warden Filer|hugo-cowrie"
   "CZ.NIC HaaS":
     "Node.Name": "cznic_haas"
   "Warden (unknown node)": {}  # matches everything

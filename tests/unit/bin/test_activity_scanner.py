@@ -80,7 +80,7 @@ def test_network_error_marks_url_inactive(activity_scanner_mod, http_mock, db, e
     activity_scanner_mod.activity_scanner()
 
     assert url_row(db)[:2] == ("inactive", "yes")
-    assert observations(db) == [(None, "unavailable", 0, fetch_error, "192.0.2.1")]
+    assert observations(db) == [(None, "unavailable", 0, fetch_error, None)]  # no response, no peer
     assert runs(db) == [(1, 1)]
 
 
@@ -93,7 +93,7 @@ def test_redirect_loop_marks_url_inactive_and_scan_continues(activity_scanner_mo
     activity_scanner_mod.activity_scanner()
 
     assert url_row(db)[0] == "inactive"
-    assert observations(db) == [(None, "unavailable", 0, "too_many_redirects", "192.0.2.1")]
+    assert observations(db) == [(None, "unavailable", 0, "too_many_redirects", None)]
     assert url_row(db, "http://evil.test/next.sh")[0] == "active"
 
 
@@ -233,7 +233,7 @@ def test_any_request_error_marks_url_inactive(activity_scanner_mod, http_mock, d
     activity_scanner_mod.activity_scanner()
 
     assert url_row(db)[:2] == ("inactive", "yes")
-    assert observations(db) == [(None, "unavailable", 0, fetch_error, "192.0.2.1")]
+    assert observations(db) == [(None, "unavailable", 0, fetch_error, None)]  # no response, no peer
 
 
 def test_unexpected_error_does_not_stop_the_scan(activity_scanner_mod, http_mock, db, monkeypatch):
@@ -271,9 +271,9 @@ def test_unreadable_body_is_recorded(activity_scanner_mod, http_mock, db, monkey
     insert_url(db, URL)
     http_mock.get(URL, body=b"x")
 
-    def broken(self):
+    def broken(self, *args, **kwargs):
         raise requests.exceptions.ChunkedEncodingError("connection reset")
-    monkeypatch.setattr(requests.Response, "content", property(broken))
+    monkeypatch.setattr(requests.Response, "iter_content", broken)
 
     activity_scanner_mod.activity_scanner()
 
@@ -289,12 +289,12 @@ def test_request_uses_proxy_and_timeout(init_bin, make_config, db, monkeypatch):
     def fake_get(url, **kwargs):
         calls.append(kwargs)
         raise requests.exceptions.ConnectionError()
-    monkeypatch.setattr(scanner.requests, "get", fake_get)
+    monkeypatch.setattr(requests, "get", fake_get)
 
     scanner.activity_scanner()
 
     assert calls[0]["proxies"] == {"http": "http://proxy.test:3128", "https": "http://proxy.test:3128"}
-    assert calls[0]["timeout"] == 10
+    assert calls[0]["timeout"] == (10, 10)
 
 
 # --- Update urls (step 4.4) ---

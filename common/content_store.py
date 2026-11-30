@@ -21,9 +21,8 @@ import os
 import json
 import hashlib
 import logging
-import socket
-from datetime import datetime, timezone
-from urllib.parse import urlparse
+import tempfile
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -78,10 +77,13 @@ def write_content_file(content_dir, sha256, data):
             f"(target dir {os.path.dirname(path)}, size {len(data)} bytes): {e}"
         )
         raise
-    # Write to a temp file then rename to avoid partial files on crash.
-    tmp_path = path + ".tmp"
+    # Write to a temp file then rename to avoid partial files on crash. The
+    # temp name is unique: evaluator and activity_scanner may store the same
+    # payload at the same time.
+    tmp_path = None
     try:
-        with open(tmp_path, "wb") as fh:
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=f".{sha256}.", suffix=".tmp")
+        with os.fdopen(fd, "wb") as fh:
             fh.write(data)
     except OSError as e:
         logger.warning(
@@ -106,7 +108,7 @@ def write_content_file(content_dir, sha256, data):
 def _remove_temp_file(tmp_path):
     """Best-effort cleanup of a partial temp file left by a failed write."""
     try:
-        if os.path.exists(tmp_path):
+        if tmp_path and os.path.exists(tmp_path):
             os.remove(tmp_path)
     except OSError:
         pass
@@ -134,19 +136,31 @@ def remove_content_file(file_path):
         return False
 
 
+# Values bound in one IN (?, ?, ...) clause: SQLite limits the number of
+# parameters of a statement (999 on older builds).
+IN_BATCH_SIZE = 500
+
+
+def _batches(values):
+    values = list(values)
+    for i in range(0, len(values), IN_BATCH_SIZE):
+        yield values[i:i + IN_BATCH_SIZE]
+
+
 def _delete_ids_generic(db, table, column, ids):
     """
     Internal helper: delete rows from `table` where `column` matches one of
-    `ids`, using a parameterised IN clause (never string-formatted values).
-    Commits via the wrapper's execute(); returns rows affected.
+    `ids`, using parameterised IN clauses (never string-formatted values) of
+    at most IN_BATCH_SIZE values, all in one transaction. Returns rows affected.
     """
-    ids = list(ids)
-    if not ids:
-        return 0
-    placeholders = ",".join("?" for _ in ids)
-    return db.execute(
-        f"DELETE FROM {table} WHERE {column} IN ({placeholders})", ids
-    ).rowcount
+    deleted = 0
+    with db.transaction():
+        for batch in _batches(ids):
+            placeholders = ",".join("?" for _ in batch)
+            deleted += db.execute(
+                f"DELETE FROM {table} WHERE {column} IN ({placeholders})", batch
+            ).rowcount
+    return deleted
 
 
 def delete_urls(db, urls):
@@ -170,20 +184,25 @@ def content_ids_for_urls(db, urls):
     observations of the given URLs -- used to decide (after the URLs are
     deleted) which payloads have become unreferenced and can be purged.
     """
-    urls = list(urls)
-    if not urls:
-        return set()
-    placeholders = ",".join("?" for _ in urls)
-    rows = db.execute(
-        f"""
-        SELECT DISTINCT d.content_id, c.file_path
-        FROM download_observations AS d
-        JOIN content AS c ON c.id = d.content_id
-        WHERE d.url IN ({placeholders}) AND d.content_id IS NOT NULL
-        """,
-        urls,
-    ).fetchall()
-    return {(row[0], row[1]) for row in rows if row[0] is not None}
+    pairs = set()
+    for batch in _batches(urls):
+        placeholders = ",".join("?" for _ in batch)
+        rows = db.execute(
+            f"""
+            SELECT DISTINCT d.content_id, c.file_path
+            FROM download_observations AS d
+            JOIN content AS c ON c.id = d.content_id
+            WHERE d.url IN ({placeholders}) AND d.content_id IS NOT NULL
+            """,
+            batch,
+        ).fetchall()
+        pairs |= {(row[0], row[1]) for row in rows if row[0] is not None}
+    return pairs
+
+
+# A content row younger than this is not an orphan yet for the full scan of
+# cleanup_orphan_content(): its download observation may still be on the way.
+ORPHAN_GRACE_HOURS = 1
 
 
 def cleanup_orphan_content(db, candidates=None, remove_files=True):
@@ -198,15 +217,19 @@ def cleanup_orphan_content(db, candidates=None, remove_files=True):
 
     `candidates` may restrict the check to an iterable of content ids (e.g.
     the ids that were referenced by the just-deleted URLs) for efficiency;
-    when None, every content row is checked.
+    when None, every unreferenced content row stored more than
+    ORPHAN_GRACE_HOURS ago is found by one query.
 
-    For each unreferenced content row the payload file is unlinked first
-    (best-effort via remove_content_file) and the metadata row is removed
-    from the `content` table afterwards. `sandbox_submissions` rows are kept
-    by design: they carry the denormalised sha256 and remain meaningful even
-    after the sample is purged. Their content_id FK is left untouched --
-    after the content row is removed it simply no longer resolves. To keep
-    FK enforcement satisfied we NULL the reference out first.
+    For each unreferenced content row the check and the DB writes run in one
+    BEGIN IMMEDIATE transaction (another process cannot reference the content
+    between the check and the delete); `sandbox_submissions` rows are kept by
+    design -- they carry the denormalised sha256 and remain meaningful after
+    the sample is purged -- only their content_id is NULLed so the
+    non-cascading FK to content is satisfied. The payload file is unlinked
+    only after the transaction committed (best-effort via
+    remove_content_file), so a failed DB delete never leaves a row pointing
+    at a missing file; a file whose unlink failed stays on disk without a
+    row and is counted in "file_errors".
 
     Returns a summary dict {"removed": n, "skipped_shared": m, "file_errors": k}.
     """
@@ -215,65 +238,48 @@ def cleanup_orphan_content(db, candidates=None, remove_files=True):
     file_errors = 0
 
     if candidates is not None:
-        candidates = [int(c) for c in candidates if c is not None]
-        if not candidates:
-            return {"removed": 0, "skipped_shared": 0, "file_errors": 0}
-        placeholders = ",".join("?" for _ in candidates)
-        rows = db.execute(
-            f"SELECT id, file_path FROM content WHERE id IN ({placeholders})",
-            candidates,
-        ).fetchall()
+        rows = []
+        for batch in _batches(int(c) for c in candidates if c is not None):
+            placeholders = ",".join("?" for _ in batch)
+            rows += db.execute(
+                f"SELECT id, file_path FROM content WHERE id IN ({placeholders})",
+                batch,
+            ).fetchall()
     else:
-        rows = db.execute("SELECT id, file_path FROM content").fetchall()
+        # A just stored payload has no observation yet (evaluator records it
+        # after the Hybrid Analysis lookup) -- only older rows are orphans.
+        stored_before = (datetime.now(timezone.utc) - timedelta(hours=ORPHAN_GRACE_HOURS)).isoformat(timespec="seconds")
+        rows = db.execute(
+            "SELECT c.id, c.file_path FROM content AS c WHERE c.first_seen < ? AND NOT EXISTS "
+            "(SELECT 1 FROM download_observations AS d WHERE d.content_id = c.id)",
+            (stored_before,),
+        ).fetchall()
 
     for content_id, file_path in rows:
-        # Shared-content guard (F5): is the payload still referenced by any
-        # (other) download observation in the DB?
-        in_use = db.execute(
-            "SELECT 1 FROM download_observations WHERE content_id = ? LIMIT 1",
-            (content_id,),
-        ).fetchone()
+        with db.transaction(immediate=True):
+            # Shared-content guard (F5): is the payload still referenced by any
+            # (other) download observation in the DB?
+            in_use = db.execute(
+                "SELECT 1 FROM download_observations WHERE content_id = ? LIMIT 1",
+                (content_id,),
+            ).fetchone()
+            if not in_use:
+                db.execute(
+                    "UPDATE sandbox_submissions SET content_id = NULL WHERE content_id = ?",
+                    (content_id,),
+                )
+                db.execute("DELETE FROM content WHERE id = ?", (content_id,))
         if in_use:
             skipped_shared += 1
-            logger.debug(
-                f"Content {content_id} is still shared by other URLs -- kept"
-            )
+            logger.debug(f"Content {content_id} is still shared by other URLs -- kept")
             continue
-
-        # Remove the payload file from disk before deleting the DB row, so a
-        # filesystem failure does not strand a DB row pointing at nothing.
-        if remove_files and file_path:
-            if not remove_content_file(file_path):
-                file_errors += 1
-
-        # Detach sandbox submission rows so the non-cascading FK to content
-        # is satisfied when the content row disappears (submission records
-        # stay meaningful via their denormalised sha256).
-        db.execute(
-            "UPDATE sandbox_submissions SET content_id = NULL WHERE content_id = ?",
-            (content_id,),
-        )
-        db.execute("DELETE FROM content WHERE id = ?", (content_id,))
         removed += 1
+        if remove_files and file_path and not remove_content_file(file_path):
+            file_errors += 1
 
     summary = {"removed": removed, "skipped_shared": skipped_shared, "file_errors": file_errors}
     logger.info(f"Content cleanup: {summary}")
     return summary
-
-
-# ---------------------------------------------------------------------------
-# Network helpers
-# ---------------------------------------------------------------------------
-
-def resolve_source_ip(url):
-    """Best-effort DNS resolution of the remote host serving `url`."""
-    try:
-        host = urlparse(url).hostname
-        if not host:
-            return None
-        return socket.gethostbyname(host)
-    except Exception:
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -295,12 +301,13 @@ def fetch_error_available(db):
 # Why a download observation has no content (download_observations.fetch_error)
 # -> text shown on the Content tab.
 FETCH_ERRORS = {
-    "timeout": "Connection timed out",
+    "timeout": "Connection or download timed out",
     "connection_error": "Connection failed (refused, reset, DNS or TLS error)",
     "too_many_redirects": "Too many redirects",
     "request_error": "Request could not be sent (invalid URL or client error)",
     "http_error": "Server returned an error status",
     "oversized": "Payload larger than the configured max_file_size, not downloaded",
+    "blocked_destination": "URL points to a private / special-purpose address, not downloaded",
     "empty_body": "Server returned an empty body",
     "body_unreadable": "Response body could not be read",
     "storage_disabled": "Content storage is disabled (content_dir not configured)",

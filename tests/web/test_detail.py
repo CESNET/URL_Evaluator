@@ -104,7 +104,7 @@ def test_content_tab_explains_missing_content(web_client, db):
 
     page = web_client.get("/detail", query_string={"url": URL, "tab": "content"}).get_data(as_text=True)
 
-    assert "Connection timed out" in page and "no content" in page
+    assert "Connection or download timed out" in page and "no content" in page
     assert "confirmed identical" not in page and "Downloaded from" not in page
 
 
@@ -561,3 +561,16 @@ def test_submitter_shown_to_anonymous(web_client, db, content_dir, submitter, sh
     page = sandbox_page(web_client)
 
     assert "Alice Analyst" not in page and f"by {shown}" in page
+
+
+def test_manual_source_hides_analyst_name_from_anonymous(web_client, db):
+    insert_url(db, URL)
+    insert_observation(db, URL, source="Manual", honeynet="Manual by alice (Alice Analyst)")
+    insert_observation(db, URL, source="Manual", honeynet="Manual by bob")
+
+    anonymous = web_client.get("/detail", query_string={"url": URL, "tab": "sources"}).get_data(as_text=True)
+    analyst = web_client.get("/detail", query_string={"url": URL, "tab": "sources"},
+                             environ_base=ANALYST).get_data(as_text=True)
+
+    assert "Alice Analyst" not in anonymous and "Manual by" not in anonymous and "Manual" in anonymous
+    assert "Manual by alice (Alice Analyst)" in analyst and "Manual by bob" in analyst

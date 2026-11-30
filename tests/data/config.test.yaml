@@ -18,6 +18,9 @@ scheduler:
 max_age_inactive: 30
 max_age_invalid: 7
 max_file_size: 1 # MB, small so that "file too large" is cheap to test
+download_timeout: 60
+# Mocked hosts resolve to TEST-NET / localhost; the SSRF check has its own tests
+allow_private_destinations: true
 bl_update_time: 15
 
 ddos_threshold:

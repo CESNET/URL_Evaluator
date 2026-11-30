@@ -11,6 +11,7 @@ import json
 
 from datetime import datetime, timezone
 from flask import Flask, jsonify, render_template, make_response, redirect, url_for, abort, send_file, flash
+from flask_wtf.csrf import CSRFProtect, CSRFError
 from werkzeug.exceptions import BadRequestKeyError
 from pymisp import PyMISP, PyMISPError
 
@@ -47,8 +48,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 else:
     # When imported (mod_wsgi in production, pytest), use the installed config;
-    # URL_EVALUATOR_CONFIG overrides it. The repo etc/config.yaml below is only
-    # a fallback for development/tests.
+    # URL_EVALUATOR_CONFIG overrides it (tests, development).
     args = argparse.Namespace(config=os.environ.get("URL_EVALUATOR_CONFIG", "/etc/url_evaluator/config.yaml"), verbose=False)
 
 # Set logger
@@ -59,17 +59,11 @@ logger = logging.getLogger("main.py")
 if args.verbose:
     logger.setLevel('DEBUG')
 
-# Load config
-try:
-    config = Config(args.config)
-except FileNotFoundError:
-    # Fallback for tests/development if the config is missing at the specified path
-    import os
-    fallback_path = os.path.join(os.path.dirname(__file__), '../etc/config.yaml')
-    if os.path.exists(fallback_path):
-        config = Config(fallback_path)
-    else:
-        raise
+# Load config: no fallback to the repo etc/config.yaml -- a missing config must
+# stop the start, not run the GUI with the template's public secret key.
+config = Config(args.config)
+if "CHANGE THIS" in str(config.flask_secret_key):
+    raise RuntimeError(f"flask_secret_key in {args.config} is the template placeholder, set a random secret")
 
 # Connect to MISP (optional - if the connection fails, MISP features are disabled)
 misp = None
@@ -81,6 +75,19 @@ except Exception as e:
 # Init flask
 application = app = Flask(__name__)
 app.secret_key = config.flask_secret_key
+# CSRF token required in every POST (forms: hidden csrf_token input). With
+# OIDC / REMOTE_USER the browser authenticates any request, so a foreign page
+# could otherwise make a logged-in analyst submit samples, add or edit URLs.
+# The token is valid as long as the session (a page may stay open for hours).
+app.config["WTF_CSRF_TIME_LIMIT"] = None
+csrf = CSRFProtect(app)
+
+
+@app.errorhandler(CSRFError)
+def csrf_error(e):
+    logger.warning(f"Rejected {flask.request.method} {flask.request.path}: CSRF check failed ({e.description})")
+    return make_response(jsonify({'error': f'CSRF check failed: {e.description} Reload the page and try again.'}), 400)
+
 # Local "Sign in" popup for testing the authenticated GUI; enabled only by the
 # development server below (never under mod_wsgi in production).
 app.config["DEV_LOGIN"] = False
@@ -620,17 +627,20 @@ def detail():
 
         # Sources tab: aggregate observations per honeynet (fall back to source label).
         # One row per honeynet with first/last observation and total sightings.
+        # A manually added URL has honeynet 'Manual by <analyst>': public viewers
+        # see only 'Manual' (also in the Overview "Source", taken from these rows).
         try:
             observations = db.execute("""
-                SELECT COALESCE(honeynet, source) AS source_name,
+                SELECT CASE WHEN ? AND honeynet LIKE 'Manual by %' THEN 'Manual'
+                            ELSE COALESCE(honeynet, source) END AS source_name,
                        MIN(observed_at)            AS first_observed,
                        MAX(observed_at)            AS last_observed,
                        COUNT(*)                    AS occurrences
                 FROM observations
                 WHERE url = ?
-                GROUP BY COALESCE(honeynet, source)
+                GROUP BY source_name
                 ORDER BY first_observed
-            """, (url,)).fetchall()
+            """, (is_anonymous(user), url)).fetchall()
         except Exception:
             observations = []
         # urls.occurrences also counts the sightings from before the observations
@@ -956,35 +966,43 @@ def resolve_content_file(file_path):
     return real
 
 
+# Intentionally WITHOUT authentication (no is_anonymous() gate, the Download
+# link is shown to anonymous viewers too): the GUI is a public source of the
+# collected malware samples, like its URL lists. Reading a sample is not an
+# action, so it is not limited like the POST actions below.
 @app.route('/content/download/<int:content_id>')
 def download_content(content_id):
     """
-    Serve a stored content sample.
+    Serve a stored content sample (public, see the comment above).
 
     The on-disk path is taken from the DB (never from user input) and resolved
     against the configured content_dir, so the route cannot be abused to read
-    arbitrary files. Files are forced to download as attachments.
+    arbitrary files. Files are forced to download as attachments, always as
+    application/octet-stream: the stored mime_type is the Content-Type sent by
+    the attacker's server.
     """
     with SQLiteWrapper(config.db_path) as db:
         row = db.execute(
-            "SELECT file_path, sha256, mime_type FROM content WHERE id = ?",
+            "SELECT file_path, sha256 FROM content WHERE id = ?",
             (content_id,)
         ).fetchone()
     if not row:
         abort(404)
-    file_path, sha256, mime_type = row
+    file_path, sha256 = row
 
     real = resolve_content_file(file_path)
     if real is None:
         abort(404)
 
     short = (sha256 or "sample")[:24]
-    return send_file(
+    response = send_file(
         real,
-        mimetype=mime_type or "application/octet-stream",
+        mimetype="application/octet-stream",
         as_attachment=True,
         download_name=f"{short}.bin",
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 # Message shown after a submission attempt: outcome -> (category, text).

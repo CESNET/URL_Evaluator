@@ -425,3 +425,53 @@ def test_outdated_lookup(lookup, outdated):
 def test_outdated_lookup_is_not_submittable():
     assert not hybrid_analysis.is_submittable(OLD_404)
     assert hybrid_analysis.is_submittable({"http_status": 404, "response": {"message": "Not Found"}})
+
+
+# --- Concurrent writers (web, evaluator, activity_scanner share content rows) ---
+
+def _overview_404_calling(http_mock, config, during):
+    """GET /overview answers 404 after running `during()` -- what another process does meanwhile."""
+    def callback(request):
+        during()
+        return 404, {}, json.dumps(load_json("ha", "not_found.json"))
+    http_mock.add_callback("GET", re.compile(f"{config.ha_url}/overview/.+"), callback=callback)
+
+
+def test_lookup_keeps_submission_stored_during_the_request(http_mock, config, db, content_dir):
+    from common.db import SQLiteWrapper
+    content_id, sha256, _ = _stored(db, content_dir)
+    db.execute("UPDATE content SET sandbox_info = ? WHERE id = ?",
+               (json.dumps({"hybrid_analysis": {"http_status": 404, "tested": False}}), content_id))
+
+    def analyst_submits():
+        with SQLiteWrapper(config.db_path) as other:
+            other.execute("UPDATE content SET sandbox_info = json_set(sandbox_info, '$.hybrid_analysis_submission', "
+                          "json('{\"job_id\": \"job-9\"}'), '$.hybrid_analysis.stale', json('true')) WHERE id = ?",
+                          (content_id,))
+    _overview_404_calling(http_mock, config, analyst_submits)
+
+    result, outcome = hybrid_analysis.check_content_outcome(db, config, content_id, sha256, force=True)
+
+    assert outcome == "checked"
+    info = _sandbox_info(db, content_id)
+    assert info["hybrid_analysis_submission"] == {"job_id": "job-9"}  # not overwritten by the lookup
+    assert info["hybrid_analysis"]["stale"] is True                   # 404 of a submitted sample: keep querying
+
+
+def test_concurrent_submission_of_the_same_hash_is_refused(http_mock, config, db, content_dir):
+    from common.db import SQLiteWrapper
+    content_id, sha256, file_path = _stored(db, content_dir)
+    concurrent = []
+
+    def evaluator_submits():
+        with SQLiteWrapper(config.db_path) as other:
+            concurrent.append(hybrid_analysis.submit_content(other, config, content_id, file_path, sha256,
+                                                             hybrid_analysis.EVALUATOR_SUBMITTER, 330)[1])
+    _overview_404_calling(http_mock, config, evaluator_submits)
+    submit = mock_ha_submit(http_mock, config)
+
+    assert hybrid_analysis.submit_content(db, config, content_id, file_path, sha256, "alice", 330)[1] == "submitted"
+
+    assert concurrent == ["already_submitted"]  # saw the reserved row of alice's submission
+    assert submit.call_count == 1
+    assert db.execute("SELECT submitted_by, status FROM sandbox_submissions").fetchall() == [("alice", "pending")]

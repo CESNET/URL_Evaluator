@@ -53,6 +53,7 @@
   <!-- add filter hiden option -->
   <div id="filters">
     <form action="{{ url_for('list_all', page=1) }}" method="post" enctype="application/x-www-form-urlencoded">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="filter-wrap">
         <div>
           <label class="filter-label" for="find-url">URL</label>
@@ -156,6 +157,7 @@
   {% if not is_anon %}
   <div id="add-url-wrap">
     <form id="add-url-form" action="{{ url_for('list_all', page=1) }}" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="filter-label" for="add-url">Suspicious URLs</label>
       <p class="add-url-hint">Enter one URL per line (commas and spaces also work). Each URL is validated individually.</p>
       <textarea class="filter-input" id="add-url" name="add-url" rows="6"
@@ -194,6 +196,7 @@
 
   {% if not is_anon %}
   <form class="select selected-urls" action="{{ url_for('bulk_edit') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Selected URLs:</label>
     <div id="selected-urls-wrap" class="selected-urls-wrap" onload=loadList()>
 

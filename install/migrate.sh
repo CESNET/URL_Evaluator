@@ -12,6 +12,16 @@
 #      the schema_migrations table.
 #
 # The migration SQL files are the only part that changes as new versions are released.
+#
+# Usage: migrate.sh [--check]
+#   --check  only report pending migrations (exit 0 = none, 2 = some), change nothing
+
+CHECK_ONLY=0
+case "$1" in
+    "") ;;
+    --check) CHECK_ONLY=1 ;;
+    *) echo "Unknown option: $1 (usage: $0 [--check])"; exit 1 ;;
+esac
 
 BASEDIR=$(dirname "$0")
 . "$BASEDIR/common.sh"
@@ -69,6 +79,12 @@ done
 if [ -z "$pending" ]; then
     echob "** No pending migrations - skipping backup and exiting **"
     exit 0
+fi
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+    echor "Pending migrations:"
+    printf '%s' "$pending"
+    exit 2
 fi
 
 # --- 2. Cleanup old backup (from the previous migration run) ---

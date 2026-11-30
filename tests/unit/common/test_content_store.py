@@ -59,7 +59,7 @@ def test_content_versions_group_failed_fetches_by_reason(db):
 
     assert [(v["content_id"], v["fetch_count"], v["failure"]) for v in versions] == [
         (stored, 1, None),
-        (None, 2, "Connection timed out"),
+        (None, 2, "Connection or download timed out"),
         (None, 1, "Server returned HTTP 404"),
         (None, 1, "No HTTP response (connection failed or timed out)"),
     ]
@@ -90,11 +90,6 @@ def test_cleanup_orphan_content_keeps_shared_payloads(db, content_dir):
     assert summary == {"removed": 1, "skipped_shared": 1, "file_errors": 0}
     assert [r[0] for r in db.execute("SELECT id FROM content").fetchall()] == [shared]
     assert not os.path.exists(orphan_path)
-
-
-def test_resolve_source_ip_uses_fake_dns(fake_dns):
-    assert content_store.resolve_source_ip("http://evil.test/a.sh") == "192.0.2.1"
-    assert fake_dns == ["evil.test"]
 
 
 def test_get_or_create_content_returns_none_when_disk_write_fails(db, tmp_path):
@@ -206,16 +201,15 @@ def test_content_versions_group_consecutive_identical_content(db, content_dir):
     assert versions[1]["content_type"] is None  # not classified
 
 
-def test_resolve_source_ip_of_url_without_host():
-    assert content_store.resolve_source_ip("not a url") is None
-
 
 def test_failed_write_leaves_no_partial_file(db, content_dir, monkeypatch):
-    def disk_full(path, mode):
-        with open(path, mode) as fh:  # the builtin: a partial temp file is written first
+    real_fdopen = os.fdopen
+
+    def disk_full(fd, mode):
+        with real_fdopen(fd, mode) as fh:  # a partial temp file is written first
             fh.write(b"part")
         raise OSError(28, "No space left on device")
-    monkeypatch.setattr(content_store, "open", disk_full, raising=False)
+    monkeypatch.setattr(content_store.os, "fdopen", disk_full)
 
     assert content_store.get_or_create_content(db, content_dir, SCRIPT) is None
     assert [files for _, _, files in os.walk(content_dir) if files] == []
@@ -229,3 +223,58 @@ def test_failed_rename_leaves_no_temp_file(db, content_dir, monkeypatch):
 
     assert content_store.get_or_create_content(db, content_dir, SCRIPT) is None
     assert [files for _, _, files in os.walk(content_dir) if files] == []
+
+
+def test_full_orphan_scan_skips_just_stored_content(db, content_dir):
+    from datetime import datetime, timezone
+    old = insert_content(db, b"old orphan", content_dir=content_dir)
+    fresh = insert_content(db, b"stored now, observation on the way", content_dir=content_dir,
+                           first_seen=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+
+    assert content_store.cleanup_orphan_content(db)["removed"] == 1
+    assert [r[0] for r in db.execute("SELECT id FROM content").fetchall()] == [fresh]
+    assert old != fresh
+
+
+def test_failed_db_delete_keeps_the_sample_file(db, content_dir):
+    content_id = insert_content(db, b"orphan", content_dir=content_dir)
+    file_path = db.execute("SELECT file_path FROM content WHERE id = ?", (content_id,)).fetchone()[0]
+    db.execute("CREATE TRIGGER keep BEFORE DELETE ON content BEGIN SELECT RAISE(ABORT, 'locked'); END")
+
+    with pytest.raises(Exception):
+        content_store.cleanup_orphan_content(db)
+
+    assert os.path.exists(file_path)  # the row still points at an existing file
+    assert db.execute("SELECT COUNT(*) FROM content").fetchone()[0] == 1
+
+
+def test_many_urls_are_handled_in_batches(db, content_dir, monkeypatch):
+    monkeypatch.setattr(content_store, "IN_BATCH_SIZE", 2)
+    urls = [insert_url(db, f"http://evil.test/{i}") for i in range(5)]
+    content_ids = {insert_content(db, f"payload {i}".encode(), content_dir=content_dir) for i in range(5)}
+    for url, content_id in zip(urls, sorted(content_ids)):
+        insert_download(db, url, content_id)
+
+    assert {cid for cid, _ in content_store.content_ids_for_urls(db, urls)} == content_ids
+    assert content_store.delete_urls(db, urls) == 5
+    assert content_store.cleanup_orphan_content(db, candidates=content_ids)["removed"] == 5
+
+
+def test_concurrent_writes_of_the_same_payload_use_own_temp_files(content_dir, monkeypatch):
+    sha256 = hashlib.sha256(SCRIPT).hexdigest()
+    real_replace = os.replace
+    temp_paths = []
+
+    def replace(src, dst):
+        temp_paths.append(src)
+        if len(temp_paths) == 1:
+            # another process stores the same payload between our write and rename
+            content_store.write_content_file(content_dir, sha256, SCRIPT)
+        return real_replace(src, dst)
+    monkeypatch.setattr(content_store.os, "replace", replace)
+    monkeypatch.setattr(content_store.os.path, "exists", lambda path: False)  # neither sees a stored file
+
+    path = content_store.write_content_file(content_dir, sha256, SCRIPT)  # no FileNotFoundError
+
+    assert open(path, "rb").read() == SCRIPT
+    assert len(set(temp_paths)) == 2

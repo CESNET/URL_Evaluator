@@ -57,6 +57,7 @@
           {# Local development login (python web/main.py only) #}
           {% if dev_user %}
           <form class="dev-auth-form" method="post" action="{{ url_for('dev_logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn-style btn-small">Sign out</button>
           </form>
           {% elif header_is_anon %}
@@ -73,6 +74,7 @@
     {% if dev_login and header_is_anon %}
     <dialog id="dev-login-dialog" class="dev-login">
       <form method="post" action="{{ url_for('dev_login') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="dev-login-head">
           <h3>Sign in</h3>
           <button type="button" class="dev-login-close" onclick="this.closest('dialog').close()" aria-label="Close">&times;</button>

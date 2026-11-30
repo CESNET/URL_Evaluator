@@ -8,6 +8,7 @@
         <p class="small-text">(Existing classifications, notes and classification reasons for following URLs will be overwritten by this edit.)</p>
         <div class="form-wrap">
             <form method="POST" action="{{ url_for('bulk_edit_action') }}" enctype="application/x-www-form-urlencoded">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <label>Selected URLs:</label>
                 <div class="selected-urls-wrap">          
                     {% for url in selected_urls %}

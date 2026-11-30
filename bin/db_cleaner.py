@@ -38,12 +38,12 @@ def db_cleaner():
 
     with SQLiteWrapper(config.db_path) as db:
         # ------------------------------------------------------------------
-        # 1. Resolve the URLs to delete up front, together with the content
-        #    ids their payloads reference. Deleting the URL rows cascades
-        #    (FK ON DELETE CASCADE from migration 005) to observations,
-        #    classification_history, url_session, url_source, discovered_urls
-        #    and download_observations -- but NOT to the shared `content`
-        #    table, whose samples may be referenced by other, surviving URLs.
+        # 1. Resolve the URLs to delete up front. Deleting the URL rows
+        #    cascades (FK ON DELETE CASCADE from migration 005) to
+        #    observations, classification_history, url_session, url_source,
+        #    discovered_urls and download_observations -- but NOT to the
+        #    shared `content` table, whose samples may be referenced by
+        #    other, surviving URLs (cleaned up in step 3).
         # ------------------------------------------------------------------
         urls_inactive = [r[0] for r in db.execute(
             "SELECT url FROM urls WHERE last_seen < ? AND status='inactive'",
@@ -62,16 +62,6 @@ def db_cleaner():
         num_deleted_invalid = len(urls_invalid)
         logger.debug(f"Found {num_deleted_inactive} inactive URLs (last seen before {cutoff_inactive}) "
                      f"and {num_deleted_invalid} invalid URLs (last seen before {cutoff_invalid}) to delete")
-
-        content_candidates = set()
-        if content_store is not None and urls_to_delete:
-            try:
-                content_candidates = {
-                    cid for cid, _ in
-                    content_store.content_ids_for_urls(db, urls_to_delete)
-                }
-            except Exception as e:
-                logger.warning(f"Could not resolve content for URLs being deleted: {e}")
 
         # ------------------------------------------------------------------
         # 2. Delete the URLs (cascade removes every dependent record in the
@@ -95,12 +85,14 @@ def db_cleaner():
         #    payload file + content row when *no* remaining download
         #    observation references it (i.e. it is not shared by another URL).
         #    Runs only after the URL deletion above committed successfully,
-        #    so a rollback can never leave files orphaned.
+        #    so a rollback can never leave files orphaned. Every unreferenced
+        #    sample is found by one query (not only those of the URLs deleted
+        #    now), so samples orphaned otherwise are cleaned up as well.
         # ------------------------------------------------------------------
-        if content_store is not None and content_candidates:
-            logger.debug(f"Cleaning up {len(content_candidates)} content samples of the deleted URLs")
+        if content_store is not None:
+            logger.debug("Cleaning up content samples no longer referenced by any URL")
             try:
-                content_store.cleanup_orphan_content(db, candidates=content_candidates)
+                content_store.cleanup_orphan_content(db)
             except Exception as e:
                 logger.warning(f"Orphan content cleanup failed: {e}")
 

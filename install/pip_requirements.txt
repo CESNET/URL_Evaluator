@@ -7,5 +7,6 @@ pyyaml
 virustotal-python
 pymisp==2.4.196
 flask
+flask-wtf
 werkzeug
 pysqlite3-binary

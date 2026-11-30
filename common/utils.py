@@ -124,7 +124,10 @@ def add_urls_bulk(db, urls, source="Manual", seen_date=None, username=None):
     }
     """
     from datetime import datetime, timezone
-    date = seen_date or datetime.now(timezone.utc).strftime('%Y-%m-%d')
+    now = datetime.now(timezone.utc)
+    date = seen_date or now.strftime('%Y-%m-%d')
+    # Full ISO timestamp like the Warden / T-Pot observations
+    observed_at = seen_date or now.isoformat(timespec="seconds")
     result = {"added": [], "in_db": [], "invalid": []}
     for url in urls:
         if not is_valid(url):
@@ -143,7 +146,7 @@ def add_urls_bulk(db, urls, source="Manual", seen_date=None, username=None):
                 """INSERT OR IGNORE INTO observations
                    (url, source, honeynet, session, observed_at)
                    VALUES (?, ?, ?, NULL, ?)""",
-                (url, source, "Manual by " + username if username else source, date),
+                (url, source, "Manual by " + username if username else source, observed_at),
             )
             result["added"].append(url)
     return result
