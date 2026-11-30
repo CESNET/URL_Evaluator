@@ -25,11 +25,13 @@ It allows users to browse the database, manually add new URLs, see detailed info
 | harmless       | VT URL check                   | URL is listed on VirusTotal and meets the criteria to be classified as harmless                           |
 |                | VT file check                  | URL content is listed on VirusTotal and meets the criteria to be classified as harmless                   |
 |                | DDoS target                    | URL occurs in a single session more often than the DDoS threshold                                         |
+|                | Same content                   | URL content is the same as of another URL classified harmless by its content                              |
 | malicious      | Blacklist check                | URL is listed on evaluation blacklist (URLhaus)                                                           |
 |                | MB file check                  | URL content is listed on MalwareBazaar                                                                    |
 |                | VT URL check                   | URL is listed on VirusTotal and meets the criteria to be classified as malicious                          |
 |                | VT file check                  | URL content is listed on VirusTotal and meets the criteria to be classified as malicious                  |
 |                | Hybrid Analysis check          | URL content (executable or script) has a malicious Hybrid Analysis report                                 |
+|                | Same content                   | URL content is the same as of another URL classified malicious by its content                             |
 |                | Downloading from malicious URL | URL content downloads a malicious URL (back-propagation)                                                  |
 | unclassified   | Waiting for evaluation         | URL is yet to be evaluated                                                                                |
 |                | No entry                       | URL (or its content) wasn't found by any classification sources                                           |

@@ -6,6 +6,7 @@
 2. **Domain flood check**: if the domain has more URLs than `ddos_threshold.same_domain_all_sessions`, its non-malicious URLs are deleted (`check_domain_threshold`). Done before the download, so a flood costs no requests.
 3. **Download and store content**: always done, even when a later check decides the result (`_fetch_and_store_content`). The download is bounded (`common/http_fetch.py`): at most `max_file_size` MB within `download_timeout` seconds, and only from public IP addresses (also after redirects; `allow_private_destinations` disables the check). New content is classified by Magika and its SHA-256 is looked up on Hybrid Analysis right away. These results alone do not change the URL classification (see step 8).
 4. **URLhaus blacklist**: a match is classified `malicious`.
+   - **Same content** (`same_content_classification`): when another evaluated URL served the same content (same SHA-256) and was classified `malicious` / `harmless` by the content alone (`MB file check`, `VT file check`, `Hybrid Analysis check` or `Same content`), the URL inherits that classification (reason `Same content`, with its threat label and VT stats) and steps 5–8 are skipped, so no external API is called. URL-level decisions (blacklist, VT URL check, manual edits) are not inherited, and nothing is inherited when such URLs disagree.
 5. **MalwareBazaar**: looks up the SHA-1 of the downloaded body. A match is classified `malicious`.
 6. **VirusTotal URL lookup**.
 7. **VirusTotal file-hash lookup** (`analyze_content`), only if the URL is still unclassified.

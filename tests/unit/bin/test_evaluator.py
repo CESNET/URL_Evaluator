@@ -115,6 +115,57 @@ def test_unknown_everywhere(evaluator_mod, http_mock, config, db):
     assert apis["mb"].call_count == apis["vt_url"].call_count == apis["vt_file"].call_count == 1
 
 
+OTHER_URL = "http://other.test:40040/i"
+
+
+def test_same_content_inherits_content_based_classification(evaluator_mod, http_mock, config, db):
+    insert_url(db, URL)
+    insert_url(db, OTHER_URL)
+    serve(http_mock)
+    serve(http_mock, url=OTHER_URL)
+    apis = mock_external_apis(http_mock, config, mb_known=True)
+    evaluator_mod.process_url(URL)  # MB file check -> malicious
+
+    result = evaluator_mod.evaluate_url(OTHER_URL)
+
+    assert (result["classification"], result["classification_reason"]) == ("malicious", "Same content")
+    assert result["hash"] == hashlib.sha1(SCRIPT).hexdigest()
+    assert result["file_mime_type"] == "application/x-sh"
+    assert apis["mb"].call_count == 1  # only for the first URL
+    assert apis["vt_url"].call_count == apis["vt_file"].call_count == 0
+
+
+def test_same_content_does_not_inherit_url_level_classification(evaluator_mod, http_mock, config, db):
+    insert_url(db, URL)
+    insert_url(db, OTHER_URL)
+    serve(http_mock)
+    serve(http_mock, url=OTHER_URL)
+    apis = mock_external_apis(http_mock, config, vt_url="url_malicious.json")
+    evaluator_mod.process_url(URL)  # VT URL check -> malicious, says nothing about the content
+
+    result = evaluator_mod.evaluate_url(OTHER_URL)
+
+    assert (result["classification"], result["classification_reason"]) == ("malicious", "VT URL check")
+    assert apis["vt_url"].call_count == 2
+
+
+def test_same_content_with_conflicting_classifications_is_not_inherited(evaluator_mod, http_mock, config, db):
+    third_url = "http://third.test:50505/i"
+    for url in (URL, OTHER_URL, third_url):
+        insert_url(db, url)
+        serve(http_mock, url=url)
+    apis = mock_external_apis(http_mock, config, mb_known=True)
+    evaluator_mod.process_url(URL)  # MB file check -> malicious
+    evaluator_mod.process_url(OTHER_URL)  # Same content -> malicious
+    db.execute("UPDATE urls SET classification = 'harmless', classification_reason = 'VT file check' WHERE url = ?",
+               (OTHER_URL,))
+
+    result = evaluator_mod.evaluate_url(third_url)
+
+    assert (result["classification"], result["classification_reason"]) == ("malicious", "MB file check")
+    assert apis["mb"].call_count == 2
+
+
 def test_vt_daily_quota_postpones_evaluation(evaluator_mod, http_mock, config, db):
     insert_url(db, URL)
     serve(http_mock)

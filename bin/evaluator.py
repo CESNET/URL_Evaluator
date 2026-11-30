@@ -444,6 +444,46 @@ def _fetch_and_store_content(url):
                    file_type)
 
 
+# Reasons that classify a URL by its content alone; only these are inherited
+# by other URLs serving the same content (same_content_classification).
+CONTENT_REASONS = ("MB file check", "VT file check", "Hybrid Analysis check", "Same content")
+
+
+def same_content_classification(url, body):
+    """
+    Return the classification of another evaluated URL that served the same
+    content (same SHA-256) and was classified `malicious` / `harmless` by the
+    content alone (CONTENT_REASONS), else None. URL-level decisions (blacklist,
+    VT URL check, manual edits) are not inherited. When such URLs disagree
+    (both malicious and harmless), nothing is inherited.
+    """
+    if not body or db is None:
+        return None
+    sha256 = hashlib.sha256(body).hexdigest()
+    rows = db.execute(
+        "SELECT u.url, u.classification, u.threat_label, u.vt_stats FROM content c "
+        "JOIN download_observations d ON d.content_id = c.id JOIN urls u ON u.url = d.url "
+        "WHERE c.sha256 = ? AND u.url != ? AND u.evaluated = 'yes' "
+        "AND u.classification IN ('malicious', 'harmless') "
+        f"AND u.classification_reason IN ({', '.join('?' * len(CONTENT_REASONS))}) "
+        "ORDER BY d.fetched_at DESC",
+        (sha256, url, *CONTENT_REASONS),
+    ).fetchall()
+    if not rows:
+        return None
+    if len({row[1] for row in rows}) > 1:
+        logger.debug(f"URLs with the same content as {url} are classified differently, not inherited")
+        return None
+    src_url, classification, threat_label, vt_stats = rows[0]
+    logger.debug(f"URL {url} has the same content as {src_url} ({classification})")
+    result = dict(classification=classification, classification_reason="Same content")
+    if threat_label:
+        result.update(threat_label=threat_label)
+    if vt_stats:
+        result.update(vt_stats=vt_stats)
+    return result
+
+
 MB_ATTEMPTS = 3      # tries per lookup when MalwareBazaar is temporarily unavailable
 MB_RETRY_DELAY = 2   # seconds before the first retry, doubled for each next one
 
@@ -586,6 +626,7 @@ def evaluate_url(url):
     3. Download and store the content, always (_fetch_and_store_content:
        Magika classification + Hybrid Analysis SHA-256 lookup of new content)
     4. URLhaus blacklist
+    4a. Same content as an already classified URL (same_content_classification)
     5. MalwareBazaar lookup of the content's SHA-1
     6. VirusTotal URL lookup
     7. VirusTotal file-hash lookup (analyze_content)
@@ -627,6 +668,19 @@ def evaluate_url(url):
         result.update(classification="malicious", classification_reason="Blacklist check")
         return result
     logger.debug("Not found")
+
+    # Same content as an already classified URL: inherit its classification,
+    # no MalwareBazaar / VirusTotal / Hybrid Analysis requests.
+    if content and content.sha1:
+        logger.debug("Checking URLs with the same content")
+        if same := same_content_classification(url, content.body):
+            result.update(**same, hash=content.sha1)
+            if content.size is not None:
+                result.update(content_size=content.size)
+            if content.mime:
+                result.update(file_mime_type=content.mime)
+            return result
+        logger.debug("Not found")
 
     # MalwareBazaar file-hash check (more specific than the VT URL check);
     # skipped when no usable body was downloaded.
