@@ -131,3 +131,11 @@ dmypy.json
 
 # ignroe my personal notes and my often use commands help file
 notes_commands_cheat_sheet/
+helper_dev_notes_scripts_etc/
+.claude/
+# Server logs synced locally (logsync-url-evaluator service)
+logs/
+
+Q&A.md
+
+TODO.md

@@ -7,6 +7,7 @@
         <h2>Edit {{ url[0] }}</h2>
         <div class="form-wrap">
             <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <label for="class">Classification:</label>
                 <select name="class">
                     <option value="malicious" {% if url[4]=="malicious" %} selected {% endif %}> Malicious </option>
