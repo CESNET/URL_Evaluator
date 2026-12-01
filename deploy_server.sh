@@ -20,6 +20,51 @@ done
 git pull --ff-only
 echo "code was pulled"
 
+# 1b. Python závislosti: inštalovať len ak niečo z pip_requirements.txt chýba alebo nesedí verzia
+#     (systémový python3, ten istý používa mod_wsgi aj Supervisor služby)
+PYTHON=/usr/bin/python3
+REQUIREMENTS=./install/pip_requirements.txt
+if ! "$PYTHON" -W ignore - "$REQUIREMENTS" <<'EOF'
+import re
+import sys
+from importlib.metadata import distributions
+
+def norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+installed = {norm(d.metadata["Name"]): d.version for d in distributions() if d.metadata["Name"]}
+
+missing = []
+with open(sys.argv[1]) as f:
+    for line in f:
+        req = line.split("#", 1)[0].strip()
+        if not req:
+            continue
+        # podporované zápisy: "balik" a "balik==verzia"; iné špecifikátory -> radšej inštalovať
+        m = re.fullmatch(r"([A-Za-z0-9._-]+)(?:==([A-Za-z0-9.*+!-]+))?", req)
+        if not m:
+            missing.append(f"{req} (unsupported specifier, cannot check)")
+            continue
+        name, pinned = norm(m.group(1)), m.group(2)
+        if name not in installed:
+            missing.append(f"{req} (not installed)")
+        elif pinned and installed[name] != pinned:
+            missing.append(f"{req} (installed {installed[name]})")
+
+if missing:
+    print("Missing or outdated Python packages:")
+    for m in missing:
+        print(f"  - {m}")
+    sys.exit(1)
+EOF
+then
+    echo "Installing Python packages from $REQUIREMENTS..."
+    sudo "$PYTHON" -m pip install -q -r "$REQUIREMENTS"
+    echo "Python packages were installed"
+else
+    echo "Python packages are up to date"
+fi
+
 if [ "$GUI_ONLY" -eq 1 ]; then
     # Bežiace služby zapisujú do DB a migrácie prebudovávajú tabuľky -> pri --gui sa nemigruje
     if ! ./install/migrate.sh --check; then
@@ -67,6 +112,7 @@ if [ "$NEW_SERVICES" -eq 1 ]; then
     # reread načíta nové .ini, update ich pridá a spustí
     supervisorctl reread
     supervisorctl update
+    echo "New Supervisor services were added and started"
 fi
 
 # 4. Reštart bežiacich služieb v Supervisorovi
