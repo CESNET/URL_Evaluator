@@ -161,11 +161,18 @@ def _request(method, url, expected_statuses, **kwargs):
     return r
 
 
+# The missing key is reported only once per process, _api_settings() is called every minute
+_missing_key_logged = False
+
+
 def _api_settings(config):
     """Return (api_url, api_key) or (None, None) when the lookup is not configured."""
+    global _missing_key_logged
     key = getattr(config, "ha_key", None)
     if not key or "CHANGE THIS" in str(key):
-        logger.warning("No Hybrid api key provided")
+        if not _missing_key_logged:
+            logger.warning("No Hybrid api key provided, Hybrid Analysis is disabled")
+            _missing_key_logged = True
         return None, None
     return getattr(config, "ha_url", None) or DEFAULT_API_URL, key
 
