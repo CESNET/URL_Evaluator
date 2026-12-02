@@ -1,31 +1,53 @@
 #!/bin/bash
 
-# Usage: ./deploy_server.sh <all|gui|MODULE>
-#   all     run DB migrations (Supervisor services are stopped meanwhile),
-#           add new Supervisor services, restart all services and the GUI (httpd)
-#   gui     restart only the GUI (httpd), leave Supervisor services running
-#   MODULE  restart only the given Supervisor service (name of an .ini file
-#           in install/supervisord.conf.d/, e.g. evaluator); it is added to
-#           Supervisor first if it is not there yet
-#   gui and MODULE refuse to deploy when DB migrations are pending (they need
-#   the services stopped -- run with "all")
+# Deploy URL Evaluator on the server, see usage() below or run: ./deploy_server.sh --help
 
 # Stop on the first failed command (failed pull, migration, ...)
 set -e
 
 SUPERVISOR_REPO_DIR=./install/supervisord.conf.d
 SUPERVISOR_CONF_DIR=/etc/url_evaluator/supervisord.conf.d
+# Supervisor Evaluatora sa ovláda cez evaluatorctl (= supervisorctl -c /etc/url_evaluator/supervisord.conf),
+# so sudo, lebo jeho socket je 0770 url_evaluator:url_evaluator
 
+# usage [exit_code] -- vypíše help a skončí (0 pri --help, inak 1)
 usage() {
-    echo "Usage: $0 <all|gui|MODULE>"
-    echo "  MODULE is one of: $(ls "$SUPERVISOR_REPO_DIR" | sed -n 's/\.ini$//p' | tr '\n' ' ')"
-    exit 1
+    cat <<EOF
+Usage: $0 <all|gui|MODULE|-h|--help>
+
+Parameters (exactly one is required):
+  all      full deploy:
+             1. git pull
+             2. install missing Python packages (pip_requirements.txt)
+             3. stop Supervisor services that write to the DB
+             4. run DB migrations (abort on failure, services stay stopped)
+             5. restart GUI (httpd)
+             6. add new Supervisor services (.ini not yet in Supervisor)
+             7. restart all Supervisor services
+             8. show Supervisor status
+  gui      GUI only, Supervisor services keep running:
+             1. git pull
+             2. install missing Python packages
+             3. abort if DB migrations are pending (use "all")
+             4. restart GUI (httpd)
+  MODULE   one Supervisor service only, GUI is not restarted:
+             1. git pull
+             2. install missing Python packages
+             3. abort if DB migrations are pending (use "all")
+             4. add the service to Supervisor if it is not there yet
+             5. restart the service
+             6. show Supervisor status
+           MODULE is one of: $(ls "$SUPERVISOR_REPO_DIR" | sed -n 's/\.ini$//p' | tr '\n' ' ')
+  -h, --help  show this help
+EOF
+    exit "${1:-1}"
 }
 
 # Povinný práve jeden parameter, kontrola ešte pred pullom
 [ "$#" -eq 1 ] || usage
 MODE="$1"
 case "$MODE" in
+    -h|--help) usage 0 ;;
     all|gui) ;;
     *) [ -f "$SUPERVISOR_REPO_DIR/$MODE.ini" ] || { echo "Unknown module: $MODE"; usage; } ;;
 esac
@@ -90,7 +112,7 @@ else
     # (znova sa spustia reštartom v kroku 3)
     echo "Stopping Supervisor services before migration..."
     for service in activity_scanner db_cleaner evaluator honeynetasia2evaluator tpot2evaluator warden2evaluator; do
-        supervisorctl stop "$service" || true  # already stopped is fine
+        sudo evaluatorctl stop "$service" || true  # already stopped is fine
     done
 
     # Pri chybe migrácie skončiť: služby zostanú zastavené, záloha DB je v <db_dir>/backup/
@@ -131,8 +153,8 @@ for ini in $INI_FILES; do
 done
 if [ "$NEW_SERVICES" -eq 1 ]; then
     # reread načíta nové .ini, update ich pridá a spustí
-    supervisorctl reread
-    supervisorctl update
+    sudo evaluatorctl reread
+    sudo evaluatorctl update
     echo "New Supervisor services were added and started"
 fi
 
@@ -145,19 +167,16 @@ if [ "$MODE" = "all" ]; then
 
     for service in $SERVICES; do
         echo "Restarting $service..."
-        supervisorctl restart "$service" || echo "Restart of $service failed, see the status below"
+        sudo evaluatorctl restart "$service" || echo "Restart of $service failed, see the status below"
     done
 
     echo "All running Supervisor services were restarted."
-
-    sudo systemctl restart httpd
-    echo "httpd was restarted"
 else
     echo "Restarting $MODE..."
-    supervisorctl restart "$MODE" || echo "Restart of $MODE failed, see the status below"
+    sudo evaluatorctl restart "$MODE" || echo "Restart of $MODE failed, see the status below"
 fi
 
 # 5. Zobrazenie aktuálneho statusu všetkých služieb
 echo "========================================="
-supervisorctl status
+sudo evaluatorctl status
 echo "========================================="
