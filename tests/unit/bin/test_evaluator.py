@@ -714,13 +714,14 @@ def test_malicious_url_of_flooded_domain_is_evaluated(make_config, init_bin, htt
 
 # --- VirusTotal ---
 
-def test_vt_quota_postpones_unreachable_url(evaluator_mod, http_mock, config, db):
+def test_vt_quota_does_not_postpone_unreachable_url(evaluator_mod, http_mock, config, db):
     insert_url(db, URL)
     mock_external_apis(http_mock, config, vt_url="quota_exceeded.json")  # URL not served -> ConnectionError
 
     result = evaluator_mod.evaluate_url(URL)
 
-    assert (result["evaluated"], result["eval_later"]) == ("no", "yes")
+    assert (result["classification"], result["classification_reason"]) == ("unreachable", "Connection error")
+    assert (result["evaluated"], result["eval_later"]) == ("yes", "no")
 
 
 def test_inconclusive_vt_url_check_is_kept_when_file_is_unknown(evaluator_mod, http_mock, config, db):

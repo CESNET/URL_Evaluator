@@ -629,6 +629,8 @@ def evaluate_url(url):
     4a. Same content as an already classified URL (same_content_classification)
     5. MalwareBazaar lookup of the content's SHA-1
     6. VirusTotal URL lookup
+    6a. Download failed on a network error and still unclassified ->
+        unreachable (Connection error)
     7. VirusTotal file-hash lookup (analyze_content)
     8. Still unclassified executable / script content: Hybrid Analysis report,
        or submission of the content (_submit_unclassified_content)
@@ -692,16 +694,18 @@ def evaluate_url(url):
 
     logger.debug("Checking VirusTotal")
     result.update(**vt_request("URL", urlsafe_b64encode(url.encode()).decode().strip("=")))
-    if result.get("classification_reason") == "VT limit exceeded":
+    # VT limit hit: postpone the URL, unless it is unreachable (classified as such below, not postponed).
+    if result.get("classification_reason") == "VT limit exceeded" and content is not None:
         logger.debug(f"URL {url} will be re-evaluated after VirusTotal rate limit is reset")
         result.update(evaluated="no", eval_later="yes")
         return result
     if result.get("classification") != "unclassified":
         return result
 
-    # Download failed on a network error (unreachable) and still unclassified -> report it.
+    # Download failed on a network error (unreachable) and still unclassified -> unreachable (Connection error)
     if content is None:
-        result.update(classification="unreachable", classification_reason="Connection error")
+        result.update(classification="unreachable", classification_reason="Connection error",
+                      evaluated="yes", eval_later="no")
         return result
 
     logger.debug("Checking content hash")
