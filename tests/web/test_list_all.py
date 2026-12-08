@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -67,8 +68,9 @@ def listed(page, *urls):
 
 def filter_form(**fields):
     """POST data of the filter panel (every field the route reads, empty = no filter)."""
-    data = {"find-url": "", "find-sha256": "", "find-note": "", "find-reason": "", "classification": "",
-            "status": "", "src": "", "has_content": "", "sandbox": "", "content_type": ""}
+    data = {"find-url": "", "find-sha256": "", "find-note": "", "reason": [], "first_seen_from": "",
+            "first_seen_to": "", "classification": "", "status": "", "src": "", "has_content": "", "sandbox": "",
+            "content_type": ""}
     data.update(fields)
     return data
 
@@ -76,10 +78,11 @@ def filter_form(**fields):
 @pytest.fixture
 def three_urls(db, content_dir):
     """with_script: shell script analysed by HA; with_html: HTML never analysed; bare: no content."""
-    with_script = insert_url(db, "http://evil.test/a.sh", classification="malicious", status="active", note="mirai")
+    with_script = insert_url(db, "http://evil.test/a.sh", classification="malicious", status="active", note="mirai",
+                             classification_reason="Blacklist check", first_seen="2026-01-01T23:30:00+00:00")
     with_html = insert_url(db, "http://other.test/index.html", status="inactive",
-                           classification_reason="VT URL check inconclusive")
-    bare = insert_url(db, "http://bare.test/x")
+                           classification_reason="VT URL check inconclusive", first_seen="2026-02-15")
+    bare = insert_url(db, "http://bare.test/x", first_seen="2026-03-31")
     insert_source(db, with_script, "Warden")
     insert_source(db, with_html, "Manual")
     script = insert_content(db, b"#!/bin/sh\n", content_dir=content_dir, file_category="script",
@@ -95,7 +98,16 @@ def three_urls(db, content_dir):
     ({}, {0, 1, 2}),
     ({"find-url": "other"}, {1}),
     ({"find-note": "mir"}, {0}),
-    ({"find-reason": "inconclusive"}, {1}),
+    ({"reason": "VT URL check inconclusive"}, {1}),
+    ({"reason": ["Blacklist check", "VT URL check inconclusive"]}, {0, 1}),
+    ({"reason": "VT URL check"}, set()),  # exact match only
+    ({"first_seen_from": "2026-02-15"}, {1, 2}),  # inclusive
+    ({"first_seen_to": "2026-02-15"}, {0, 1}),  # inclusive
+    ({"first_seen_from": "2026-01-01", "first_seen_to": "2026-01-01"}, {0}),  # date part of a timestamp
+    ({"first_seen_from": "2026-02-16", "first_seen_to": "2026-02-14"}, set()),
+    ({"first_seen_from": "not-a-date"}, {0, 1, 2}),  # invalid dates never reach the SQL
+    ({"first_seen_from": "2026-02-01", "reason": ["Blacklist check", "VT URL check inconclusive"],
+      "status": "inactive"}, {1}),
     ({"classification": "malicious"}, {0}),
     ({"status": "inactive"}, {1}),
     ({"src": "Manual"}, {1}),
@@ -250,7 +262,7 @@ def test_filters_of_one_user_do_not_affect_another(web_app, db):
 
 
 @pytest.mark.parametrize("field, value", [
-    ("find-url", "it's"), ("find-note", "o'brien"), ("find-reason", "it's"), ("src", "O'Reilly feed"),
+    ("find-url", "it's"), ("find-note", "o'brien"), ("reason", "it's"), ("src", "O'Reilly feed"),
     ("classification", "x' OR '1'='1"), ("status", "x' OR '1'='1"),
 ])
 def test_filter_values_never_reach_the_sql(web_client, db, field, value):
@@ -354,3 +366,34 @@ def test_anonymous_user_gets_no_url_checkboxes(web_client, db):
 
     assert 'name="selected_urls[]"' not in anonymous and "Select All" not in anonymous
     assert 'name="selected_urls[]"' in analyst
+
+
+def test_reason_filter_offers_the_stored_reasons(web_client, three_urls):
+    page = web_client.post("/", data=filter_form(reason="Blacklist check")).get_data(as_text=True)
+
+    checkbox = r'name="reason" value="{}"\s*(checked)?'
+    assert not re.search(checkbox.format("VT URL check inconclusive"), page).group(1)
+    assert re.search(checkbox.format("Blacklist check"), page).group(1)
+    assert "1 selected" in page and 'name="find-reason"' not in page
+
+
+def test_new_filters_stay_until_cleared(web_client, three_urls):
+    web_client.post("/", data=filter_form(reason=["VT URL check inconclusive", "Blacklist check"],
+                                          first_seen_to="2026-02-15"))
+
+    page = web_client.get("/?page=1").get_data(as_text=True)
+    assert listed(page, *three_urls) == set(three_urls[:2])
+    assert "2 selected" in page and 'value="2026-02-15"' in page
+
+    page = web_client.get("/?clear_filters=True").get_data(as_text=True)
+    assert listed(page, *three_urls) == set(three_urls)
+    assert "2 selected" not in page and 'value="2026-02-15"' not in page
+
+
+def test_reason_kept_as_text_in_an_old_session_still_filters(web_client, three_urls):
+    with web_client.session_transaction() as session:
+        session["filter_params"] = {"reason": "Blacklist check"}
+
+    page = web_client.get("/").get_data(as_text=True)
+
+    assert listed(page, *three_urls) == {three_urls[0]}

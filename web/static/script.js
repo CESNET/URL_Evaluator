@@ -290,6 +290,26 @@
     }
   });
 
+  // Multi-select dropdowns of the filter panel (reason): show the number of
+  // checked options in the summary and close the list on a click outside.
+  document.addEventListener("DOMContentLoaded", function () {
+    const dropdowns = document.querySelectorAll('details.multi-select');
+    dropdowns.forEach(function (dropdown) {
+      const summary = dropdown.querySelector('summary');
+      dropdown.addEventListener('change', function () {
+        const checked = dropdown.querySelectorAll('input[type="checkbox"]:checked').length;
+        summary.textContent = checked ? checked + ' selected' : '---select---';
+      });
+    });
+    document.addEventListener('click', function (event) {
+      dropdowns.forEach(function (dropdown) {
+        if (dropdown.open && !dropdown.contains(event.target)) {
+          dropdown.open = false;
+        }
+      });
+    });
+  });
+
 // ----------------------------------------------------------------
 
 function toggleHelp(element) {

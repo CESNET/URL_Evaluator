@@ -296,6 +296,14 @@ def get_ip(url):
         return ""
 
 
+def is_iso_date(value):
+    """Whether `value` is a YYYY-MM-DD date (as sent by <input type="date">)."""
+    try:
+        return isinstance(value, str) and datetime.strptime(value, "%Y-%m-%d").strftime("%Y-%m-%d") == value
+    except ValueError:
+        return False
+
+
 def parse_filters(filter_params):
     """
     WHERE and ORDER BY clauses of the URL list for `filter_params`, and their
@@ -304,7 +312,7 @@ def parse_filters(filter_params):
     """
     clauses, params = ["url NOT NULL"], []
     for param, value in filter_params.items():
-        if param == "order" or param == "order_key" or value == "":
+        if param == "order" or param == "order_key" or not value:
             continue
         if param == "classification":
             clauses.append("classification = ?")
@@ -329,9 +337,20 @@ def parse_filters(filter_params):
         if param == "note":
             clauses.append("note LIKE ?")
             params.append(f"%{value}%")
+        # Any of the selected classification reasons (exact match). A single
+        # string (filter kept in a session from before the multi-select) counts
+        # as one selected reason.
         if param == "reason":
-            clauses.append("classification_reason LIKE ?")
-            params.append(f"%{value}%")
+            reasons = [value] if isinstance(value, str) else list(value)
+            clauses.append(f"classification_reason IN ({', '.join('?' for _ in reasons)})")
+            params.extend(reasons)
+        # Date range of the first observation, both bounds inclusive, either
+        # may be missing. first_seen holds a date or a full ISO timestamp, so
+        # the comparison is on its date part; a bound that is not a valid
+        # YYYY-MM-DD date is ignored.
+        if param in ("first_seen_from", "first_seen_to") and is_iso_date(value):
+            clauses.append("date(first_seen) " + (">=" if param == "first_seen_from" else "<=") + " ?")
+            params.append(value)
         if param == "status":
             clauses.append("status = ?")
             params.append(value)
@@ -453,8 +472,11 @@ def list_all():
             find_note = flask.request.form['find-note'].strip()
             filter_params["note"] = find_note
 
-            find_reason = flask.request.form['find-reason'].strip()
-            filter_params["reason"] = find_reason
+            # Multi-select of the existing classification reasons
+            filter_params["reason"] = [r for r in flask.request.form.getlist('reason') if r]
+
+            filter_params["first_seen_from"] = flask.request.form.get('first_seen_from', '').strip()
+            filter_params["first_seen_to"] = flask.request.form.get('first_seen_to', '').strip()
 
             filter_class = flask.request.form['classification'].strip()
             filter_params["classification"] = filter_class
@@ -525,7 +547,7 @@ def list_all():
 
     # Which filter keys (excluding sorting) count as "a filter is applied" for
     # the URL count summary shown in the GUI.
-    filter_keys = ("q", "url", "sha256", "note", "reason", "classification", "status", "src", "evaluated", "has_content", "sandbox", "content_type")
+    filter_keys = ("q", "url", "sha256", "note", "reason", "first_seen_from", "first_seen_to", "classification", "status", "src", "evaluated", "has_content", "sandbox", "content_type")
     filters_active = any(filter_params.get(k) for k in filter_keys)
     # "Cancel filtering" keeps the show tab, so offer it only when something
     # beyond the tab's own filter is applied
@@ -536,7 +558,8 @@ def list_all():
     # "x/y filters applied" info; the show tabs count as the classification
     # filter.
     filter_groups = (("q",), ("url",), ("sha256",), ("classification", "evaluated"), ("reason",), ("note",),
-                     ("src",), ("status",), ("has_content",), ("content_type",), ("sandbox",))
+                     ("first_seen_from", "first_seen_to"), ("src",), ("status",), ("has_content",), ("content_type",),
+                     ("sandbox",))
     active_filter_count = sum(1 for group in filter_groups if any(filter_params.get(k) for k in group))
 
     with SQLiteWrapper(config.db_path) as db:
@@ -554,10 +577,19 @@ def list_all():
         # get list of sources
         sources = db.execute("SELECT DISTINCT source FROM url_source").fetchall()
 
+        # Classification reasons offered by the reason filter: those stored in
+        # the DB plus any still selected (so it can be unchecked)
+        reasons = {row[0] for row in db.execute(
+            "SELECT DISTINCT classification_reason FROM urls WHERE classification_reason IS NOT NULL AND classification_reason != ''")}
+        selected_reasons = filter_params.get("reason") or []
+        if isinstance(selected_reasons, str):
+            selected_reasons = [selected_reasons]
+        reasons = sorted(reasons.union(selected_reasons), key=str.lower)
+
     flask.session["filter_params"] = filter_params
     flask.session["page"] = page
 
-    return render_template('list_all.html', user=user, is_anon=is_anonymous(user), url_list=url_list, order=order, key=order_key, show=show, adding=adding, add_results=add_results, page=page, page_count=page_count, filter_params=filter_params, sources=sources, record_count=record_count, total_count=total_count, filters_active=filters_active, can_cancel=can_cancel, active_filter_count=active_filter_count, filter_count=len(filter_groups), content_type_categories=CONTENT_TYPE_CATEGORIES)
+    return render_template('list_all.html', user=user, is_anon=is_anonymous(user), url_list=url_list, order=order, key=order_key, show=show, adding=adding, add_results=add_results, page=page, page_count=page_count, filter_params=filter_params, sources=sources, reasons=reasons, selected_reasons=selected_reasons, record_count=record_count, total_count=total_count, filters_active=filters_active, can_cancel=can_cancel, active_filter_count=active_filter_count, filter_count=len(filter_groups), content_type_categories=CONTENT_TYPE_CATEGORIES)
 
 
 # Tabs of the URL detail page

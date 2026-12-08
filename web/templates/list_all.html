@@ -87,9 +87,30 @@
         </div>
 
         <div>
-          <label class="filter-label" for="find-reason">Reason</label>
-          <input class="filter-input" type="text" id="find-reason" name="find-reason" placeholder="Reason" {%if
-            filter_params["reason"] %} value="{{filter_params["reason"]}}" {% endif %}>
+          <span class="filter-label" id="filter-reason-label" title="URLs with any of the selected classification reasons">Reason:</span>
+          <details class="multi-select" id="filter-reason" aria-labelledby="filter-reason-label">
+            <summary>{% if selected_reasons %}{{ selected_reasons|length }} selected{% else %}---select---{% endif %}</summary>
+            <div class="multi-select-options">
+              {% for reason in reasons %}
+              <label title="{{ reason }}"><input type="checkbox" name="reason" value="{{ reason }}"
+                {% if reason in selected_reasons %} checked {% endif %}> {{ reason }}</label>
+              {% else %}
+              <span class="multi-select-empty">No classification reasons yet</span>
+              {% endfor %}
+            </div>
+          </details>
+        </div>
+
+        <div>
+          <label class="filter-label" for="first-seen-from" title="First observation of the URL on or after this day">First seen from:</label>
+          <input class="filter-input" type="date" id="first-seen-from" name="first_seen_from" {%if
+            filter_params["first_seen_from"] %} value="{{filter_params["first_seen_from"]}}" {% endif %}>
+        </div>
+
+        <div>
+          <label class="filter-label" for="first-seen-to" title="First observation of the URL on or before this day">First seen to:</label>
+          <input class="filter-input" type="date" id="first-seen-to" name="first_seen_to" {%if
+            filter_params["first_seen_to"] %} value="{{filter_params["first_seen_to"]}}" {% endif %}>
         </div>
 
         <div>
