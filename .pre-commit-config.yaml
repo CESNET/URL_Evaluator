@@ -1,0 +1,29 @@
+# All hooks run the tools from the project venv (no system or pre-commit-managed envs).
+# Only files newly added in this commit (git status "A") are checked; modified
+# existing files are skipped. pre-commit passes the staged files as "$@", which
+# are filtered to the added ones; xargs -r skips the tool when none remain.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check (new files)
+        entry: bash -c 'git diff --cached --name-only --diff-filter=A -z -- "$@" | xargs -0 -r venv/bin/ruff check --fix' --
+        language: system
+        types: [python]
+        exclude: ^(venv|helper_dev_notes_scripts_etc)/
+
+      - id: ruff-format
+        name: ruff format (new files)
+        entry: bash -c 'git diff --cached --name-only --diff-filter=A -z -- "$@" | xargs -0 -r venv/bin/ruff format' --
+        language: system
+        types: [python]
+        exclude: ^(venv|helper_dev_notes_scripts_etc)/
+
+      # --follow-imports=silent: imported existing modules are still type-checked
+      # for context, but their errors are not reported.
+      - id: mypy
+        name: mypy (new files)
+        entry: bash -c 'git diff --cached --name-only --diff-filter=A -z -- "$@" | xargs -0 -r venv/bin/mypy --follow-imports=silent' --
+        language: system
+        types: [python]
+        exclude: ^(venv|helper_dev_notes_scripts_etc)/
