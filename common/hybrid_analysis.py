@@ -33,6 +33,7 @@ import logging
 import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import requests
 
@@ -297,7 +298,7 @@ def lookup_sha256(config, sha256):
     return result
 
 
-def _load_sandbox_info(raw):
+def _load_sandbox_info(raw: Any) -> dict[str, Any]:  # noqa: ANN401 (JSON text)
     """Return the parsed content.sandbox_info JSON, or an empty dict when missing or invalid."""
     if not raw:
         return {}
@@ -308,7 +309,7 @@ def _load_sandbox_info(raw):
         return {}
 
 
-def get_lookup(sandbox_info_json):
+def get_lookup(sandbox_info_json: Any) -> Any:  # noqa: ANN401 (JSON text / stored result)
     """Return the stored Hybrid Analysis result from a content.sandbox_info value."""
     return _load_sandbox_info(sandbox_info_json).get("hybrid_analysis")
 

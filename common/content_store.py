@@ -23,6 +23,7 @@ import hashlib
 import logging
 import tempfile
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import requests
 
@@ -44,7 +45,7 @@ def ensure_content_dir(content_dir):
         raise
 
 
-def content_file_path(content_dir, sha256):
+def content_file_path(content_dir: str, sha256: str) -> str:
     """
     Deterministic on-disk location for a payload with the given SHA-256.
 
@@ -286,13 +287,13 @@ def cleanup_orphan_content(db, candidates=None, remove_files=True):
 # Database helpers
 # ---------------------------------------------------------------------------
 
-def classification_available(db):
+def classification_available(db: Any) -> bool:  # noqa: ANN401 (SQLiteWrapper)
     """True when the content-type columns exist (migration 008 applied)."""
     columns = {row[1] for row in db.execute("PRAGMA table_info(content)").fetchall()}
     return "file_category" in columns
 
 
-def fetch_error_available(db):
+def fetch_error_available(db: Any) -> bool:  # noqa: ANN401 (SQLiteWrapper)
     """True when download_observations.fetch_error exists (migration 009 applied)."""
     columns = {row[1] for row in db.execute("PRAGMA table_info(download_observations)").fetchall()}
     return "fetch_error" in columns
@@ -326,7 +327,7 @@ def fetch_error_from_exception(exc):
     return "request_error"
 
 
-def describe_fetch_failure(fetch_error, status_code):
+def describe_fetch_failure(fetch_error: str | None, status_code: int | None) -> str:
     """
     Human readable reason why a fetch produced no content. Rows recorded
     before migration 009 have no fetch_error; the reason is then inferred
@@ -520,7 +521,7 @@ def record_download_observation(
 # Version grouping for the Content tab
 # ---------------------------------------------------------------------------
 
-def get_content_versions(db, url):
+def get_content_versions(db: Any, url: str) -> list[dict[str, Any]]:  # noqa: ANN401 (SQLiteWrapper)
     """
     Group a URL's download observations into consecutive "versions" of
     identical content (per the Figma mockup: identical responses are grouped,
@@ -569,7 +570,7 @@ def get_content_versions(db, url):
         (url,),
     ).fetchall()
 
-    versions = []
+    versions: list[dict[str, Any]] = []
     for r in rows:
         (content_id, fetched_at, source_ip, status_code, headers_json,
          change_type, fetch_error, sha256, file_size, mime_type, file_path,
@@ -621,7 +622,7 @@ def get_content_versions(db, url):
     return versions
 
 
-def _parse_headers(headers_json):
+def _parse_headers(headers_json: Any) -> dict[str, Any]:  # noqa: ANN401 (JSON text or dict)
     """
     Normalise the DB `response_headers` value to a plain dict.
 
@@ -640,4 +641,5 @@ def _parse_headers(headers_json):
         return {}
     if isinstance(headers_json, dict):
         return headers_json
-    return json.loads(headers_json)
+    parsed: dict[str, Any] = json.loads(headers_json)
+    return parsed

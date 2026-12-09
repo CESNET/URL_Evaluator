@@ -1,6 +1,7 @@
 import pysqlite3 as sqlite3
 import logging
 from contextlib import contextmanager
+from typing import Any
 
 LOGFORMAT = "%(asctime)-15s %(name)s [%(levelname)s] %(message)s"
 LOGDATEFORMAT = "%Y-%m-%dT%H:%M:%S"
@@ -47,7 +48,7 @@ class SQLiteWrapper:
         self.cursor.close()
         self.conn.close()
 
-    def execute(self, query, params=None):
+    def execute(self, query: str, params: Any = None) -> Any:  # noqa: ANN401 (sqlite cursor)
         """
         Execute an SQL command and commit changes (deferred to the end of an
         enclosing transaction(), if any)
