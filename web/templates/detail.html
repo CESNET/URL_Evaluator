@@ -54,6 +54,11 @@
             <a class="detail-tab {% if tab == 'class_history' %}active{% endif %}"
                href="{{ url_for('detail', url=url.url, show=show, tab='class_history') }}">Class. History
                 {% if tab_counts.class_history %}<span class="tab-badge">{{ tab_counts.class_history }}</span>{% endif %}</a>
+            {% if has_ai_tab %}
+            <a class="detail-tab ai-tab {% if tab == 'ai' %}active{% endif %}"
+               href="{{ url_for('detail', url=url.url, show=show, tab='ai') }}">AI <span class="beta-tag">beta</span>
+                {% if tab_counts.ai %}<span class="tab-badge">{{ tab_counts.ai }}</span>{% endif %}</a>
+            {% endif %}
         </nav>
 
         {# ============ TAB: OVERVIEW (existing detail content, unchanged) ============ #}
@@ -651,6 +656,74 @@
             {% endfor %}
             {% else %}
             <p class="tab-empty">No downloaded content recorded for this URL, nothing to look up in a sandbox.</p>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {# ============ TAB: AI (LLM suggestions, beta, read-only; per mockup/AI_beta) ============ #}
+        {% macro verdict_pill(verdict) %}{% if verdict %}<span class="llm-pill {{ verdict }}">{{ verdict }}</span>{% else %}<span class="llm-pill error">error</span>{% endif %}{% endmacro %}
+        {% macro confidence_bar(confidence) %}{% if confidence is none %}<span class="derived-none">&mdash;</span>{% else %}{% set pct = (confidence * 100)|round|int %}<span class="conf"><span class="conf-track"><span class="conf-fill" style="width:{{ pct }}%"></span></span><span class="conf-num">{{ pct }} %</span></span>{% endif %}{% endmacro %}
+        {% macro latency(run) %}{% if run.latency_ms is none %}&mdash;{% else %}{{ "%.1f"|format(run.latency_ms / 1000) }} s{% endif %}{% endmacro %}
+        {% if tab == 'ai' %}
+        <div class="content">
+            <div class="beta-banner" style="margin-top:0"><span class="beta-tag">beta</span><div>Read-only suggestion of a language model from <span class="mono">llm_verdicts</span>.
+                It does not change the classification of the URL, is not written to the classification history and is not exported.
+                Verdict <em>unknown</em> = the model was not sure or its answer could not be parsed.</div></div>
+            {% if not llm_runs %}
+            <p class="tab-empty">{% if url.classification == 'unclassified' %}No LLM suggestion for this URL yet &ndash; it will get one in the next run of bin/llm_classifier.py.{% else %}LLM suggestions are made only for URLs that stay unclassified; this URL is {{ url.classification }}.{% endif %}</p>
+            {% else %}
+            {% set v = llm_runs[0] %}
+            <section class="llm-latest">
+                <div class="llm-latest-head">
+                    <h3>Latest LLM suggestion</h3>{{ verdict_pill(v.verdict) }}{{ confidence_bar(v.confidence) }}
+                    <span class="spacer"></span><span class="derived-none">{{ v.created_at|fmt_ts }}</span>
+                </div>
+                <div class="llm-latest-body">
+                    <div>
+                        {% if v.error %}<div class="llm-error"><strong>{% if v.verdict %}Warning{% else %}No verdict{% endif %}:</strong> {{ v.error }}</div>{% endif %}
+                        {% if v.reasons %}
+                        <p class="llm-section-title">Reasons</p>
+                        <ol class="llm-reasons">{% for reason in v.reasons %}<li>{{ reason }}</li>{% endfor %}</ol>
+                        {% elif not v.error %}
+                        <p class="derived-none">The model gave no reasons.</p>
+                        {% endif %}
+                    </div>
+                    <div>
+                        <table class="llm-meta"><tbody>
+                            <tr><td>Model</td><td><span class="mono">{{ v.model or '' }}</span></td></tr>
+                            <tr><td>Prompt version</td><td><span class="mono">{{ v.prompt_version or '' }}</span></td></tr>
+                            <tr><td>Context levels</td><td>{% for key, label in llm_levels.items() %}<span class="lvl {% if key in v.levels %}on{% endif %}" title="{% if key in v.levels %}sent to the model{% else %}not sent{% endif %}"><b>{{ key }}</b> {{ label }}</span>{% endfor %}</td></tr>
+                            <tr><td>Content version</td><td>{% if v.content_id %}content #{{ v.content_id }}{% if v.content_label %} &middot; {{ v.content_label }}{% endif %}{% else %}<span class="derived-none">not sent</span>{% endif %}</td></tr>
+                            <tr><td>Tokens</td><td>{% if v.tokens_in is none %}<span class="derived-none">&mdash;</span>{% else %}{{ "{:,}".format(v.tokens_in) }} in &middot; {{ "{:,}".format(v.tokens_out or 0) }} out{% if v.reasoning_tokens %} ({{ "{:,}".format(v.reasoning_tokens) }} reasoning){% endif %}{% endif %}</td></tr>
+                            <tr><td>Latency</td><td>{{ latency(v) }}</td></tr>
+                            <tr><td>Created</td><td>{{ v.created_at|fmt_ts }}</td></tr>
+                            <tr><td>Run id</td><td><span class="mono">llm_verdicts #{{ v.id }}</span></td></tr>
+                        </tbody></table>
+                    </div>
+                </div>
+                {% if v.reasoning %}<details class="llm-details"><summary>Reasoning of the model (reasoning_content)</summary><pre>{{ v.reasoning }}</pre></details>{% endif %}
+                {% if v.raw_response is not none %}<details class="llm-details"><summary>Raw response (message content)</summary><pre>{{ v.raw_response or '(empty)' }}</pre></details>{% endif %}
+            </section>
+            {% if llm_runs|length > 1 %}
+            <p class="llm-runs-title">Older runs</p>
+            <table class="sources-table" style="width:100%">
+                <thead><tr><th>Created (UTC)</th><th>Verdict</th><th>Confidence</th><th>Context</th><th>Model / prompt</th><th>Tokens in / out</th><th>Latency</th><th>Note</th></tr></thead>
+                <tbody>
+                    {% for run in llm_runs[1:] %}
+                    <tr>
+                        <td class="mono">{{ (run.created_at|fmt_ts).replace(' UTC', '') }}</td>
+                        <td>{{ verdict_pill(run.verdict) }}</td>
+                        <td>{{ confidence_bar(run.confidence) }}</td>
+                        <td class="mono">{{ run.context_levels or '' }}</td>
+                        <td class="mono">{{ run.model or '' }} &middot; {{ run.prompt_version or '' }}</td>
+                        <td class="mono">{% if run.tokens_in is none %}&mdash;{% else %}{{ run.tokens_in }} / {{ run.tokens_out }}{% endif %}</td>
+                        <td>{{ latency(run) }}</td>
+                        <td class="{% if run.error %}err{% endif %}">{{ run.error or (run.reasons[0] if run.reasons else '') }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% endif %}
             {% endif %}
         </div>
         {% endif %}
