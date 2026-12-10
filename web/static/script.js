@@ -368,3 +368,26 @@ function toggleTheme() {
         localStorage.setItem("theme", theme);
     } catch (e) {}
 }
+
+// AI tab (beta): a row of "Older runs" shows / hides the details of that run below it.
+function toggleLlmRun(row) {
+    var detail = document.getElementById(row.getAttribute("aria-controls"));
+    if (!detail) return;
+    var open = row.getAttribute("aria-expanded") === "true";
+    row.setAttribute("aria-expanded", open ? "false" : "true");
+    detail.hidden = open;
+}
+
+document.addEventListener("click", function (event) {
+    var row = event.target.closest("tr.llm-run-row");
+    // links / buttons / selected text inside the row keep their own behaviour
+    if (row && !event.target.closest("a, button") && !String(window.getSelection())) toggleLlmRun(row);
+});
+
+document.addEventListener("keydown", function (event) {
+    var row = event.target.closest && event.target.closest("tr.llm-run-row");
+    if (row && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        toggleLlmRun(row);
+    }
+});
