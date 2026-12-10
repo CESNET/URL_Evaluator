@@ -664,18 +664,10 @@
         {% macro verdict_pill(verdict) %}{% if verdict %}<span class="llm-pill {{ verdict }}">{{ verdict }}</span>{% else %}<span class="llm-pill error">error</span>{% endif %}{% endmacro %}
         {% macro confidence_bar(confidence) %}{% if confidence is none %}<span class="derived-none">&mdash;</span>{% else %}{% set pct = (confidence * 100)|round|int %}<span class="conf"><span class="conf-track"><span class="conf-fill" style="width:{{ pct }}%"></span></span><span class="conf-num">{{ pct }} %</span></span>{% endif %}{% endmacro %}
         {% macro latency(run) %}{% if run.latency_ms is none %}&mdash;{% else %}{{ "%.1f"|format(run.latency_ms / 1000) }} s{% endif %}{% endmacro %}
-        {% if tab == 'ai' %}
-        <div class="content">
-            <div class="beta-banner" style="margin-top:0"><span class="beta-tag">beta</span><div>Read-only suggestion of a language model from <span class="mono">llm_verdicts</span>.
-                It does not change the classification of the URL, is not written to the classification history and is not exported.
-                Verdict <em>unknown</em> = the model was not sure or its answer could not be parsed.</div></div>
-            {% if not llm_runs %}
-            <p class="tab-empty">{% if url.classification == 'unclassified' %}No LLM suggestion for this URL yet &ndash; it will get one in the next run of bin/llm_classifier.py.{% else %}LLM suggestions are made only for URLs that stay unclassified; this URL is {{ url.classification }}.{% endif %}</p>
-            {% else %}
-            {% set v = llm_runs[0] %}
+        {% macro run_card(v, title) %}
             <section class="llm-latest">
                 <div class="llm-latest-head">
-                    <h3>Latest LLM suggestion</h3>{{ verdict_pill(v.verdict) }}{{ confidence_bar(v.confidence) }}
+                    <h3>{{ title }}</h3>{{ verdict_pill(v.verdict) }}{{ confidence_bar(v.confidence) }}
                     <span class="spacer"></span><span class="derived-none">{{ v.created_at|fmt_ts }}</span>
                 </div>
                 <div class="llm-latest-body">
@@ -704,14 +696,25 @@
                 {% if v.reasoning %}<details class="llm-details"><summary>Reasoning of the model (reasoning_content)</summary><pre>{{ v.reasoning }}</pre></details>{% endif %}
                 {% if v.raw_response is not none %}<details class="llm-details"><summary>Raw response (message content)</summary><pre>{{ v.raw_response or '(empty)' }}</pre></details>{% endif %}
             </section>
+        {% endmacro %}
+        {% if tab == 'ai' %}
+        <div class="content">
+            <div class="beta-banner" style="margin-top:0"><span class="beta-tag">beta</span><div>Read-only suggestion of a language model from <span class="mono">llm_verdicts</span>.
+                It does not change the classification of the URL, is not written to the classification history and is not exported.
+                Verdict <em>unknown</em> = the model was not sure or its answer could not be parsed.</div></div>
+            {% if not llm_runs %}
+            <p class="tab-empty">{% if url.classification == 'unclassified' %}No LLM suggestion for this URL yet &ndash; it will get one in the next run of bin/llm_classifier.py.{% else %}LLM suggestions are made only for URLs that stay unclassified; this URL is {{ url.classification }}.{% endif %}</p>
+            {% else %}
+            {{ run_card(llm_runs[0], "Latest LLM suggestion") }}
             {% if llm_runs|length > 1 %}
-            <p class="llm-runs-title">Older runs</p>
+            <p class="llm-runs-title">Older runs <span class="derived-none">&ndash; click a run to show its details</span></p>
             <table class="sources-table" style="width:100%">
                 <thead><tr><th>Created (UTC)</th><th>Verdict</th><th>Confidence</th><th>Context</th><th>Model / prompt</th><th>Tokens in / out</th><th>Latency</th><th>Note</th></tr></thead>
                 <tbody>
                     {% for run in llm_runs[1:] %}
-                    <tr>
-                        <td class="mono">{{ (run.created_at|fmt_ts).replace(' UTC', '') }}</td>
+                    <tr class="llm-run-row" tabindex="0" role="button" aria-expanded="false"
+                        aria-controls="llm-run-{{ run.id }}" title="Show the details of this run">
+                        <td class="mono"><span class="llm-run-caret" aria-hidden="true"></span>{{ (run.created_at|fmt_ts).replace(' UTC', '') }}</td>
                         <td>{{ verdict_pill(run.verdict) }}</td>
                         <td>{{ confidence_bar(run.confidence) }}</td>
                         <td class="mono">{{ run.context_levels or '' }}</td>
@@ -719,6 +722,9 @@
                         <td class="mono">{% if run.tokens_in is none %}&mdash;{% else %}{{ run.tokens_in }} / {{ run.tokens_out }}{% endif %}</td>
                         <td>{{ latency(run) }}</td>
                         <td class="{% if run.error %}err{% endif %}">{{ run.error or (run.reasons[0] if run.reasons else '') }}</td>
+                    </tr>
+                    <tr class="llm-run-detail" id="llm-run-{{ run.id }}" hidden>
+                        <td colspan="8">{{ run_card(run, "LLM suggestion") }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

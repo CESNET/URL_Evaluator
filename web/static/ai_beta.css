@@ -81,3 +81,17 @@
 }
 .llm-runs-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text-strong); }
 .detail .sources-table td.err { color: var(--err); }
+
+/* detail: AI tab - older runs expand to the full run card */
+.detail .sources-table tr.llm-run-row { cursor: pointer; }
+.detail .sources-table tr.llm-run-row:hover > td,
+.detail .sources-table tr.llm-run-row[aria-expanded="true"] > td { background: var(--beta-soft); }
+.detail .sources-table tr.llm-run-row:focus-visible { outline: 1px solid var(--beta); outline-offset: -1px; }
+.llm-run-caret {
+  display: inline-block; width: 0; height: 0; margin-right: 8px; vertical-align: 1px;
+  border-left: 5px solid var(--text-faint); border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  transition: transform .15s;
+}
+tr.llm-run-row[aria-expanded="true"] .llm-run-caret { transform: rotate(90deg); border-left-color: var(--beta); }
+.detail .sources-table tr.llm-run-detail > td { padding: 4px 0 14px; background: transparent; }
+.detail .sources-table tr.llm-run-detail .llm-latest { margin-bottom: 0; }

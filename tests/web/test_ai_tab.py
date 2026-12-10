@@ -90,6 +90,25 @@ def test_older_runs_and_errors(web_client, db):
     )
 
 
+def test_older_run_has_its_full_details_behind_its_row(web_client, db):
+    insert_url(db, URL, classification="unclassified")
+    old_id = insert_verdict(
+        db,
+        created_at="2026-12-08T16:40:02+00:00",
+        reasons=json.dumps(["Old reason"]),
+        reasoning="Old reasoning",
+    )
+    insert_verdict(db)
+
+    older = detail(web_client).split("Older runs")[1]
+
+    row = f'aria-controls="llm-run-{old_id}"'
+    assert 'class="llm-run-row"' in older and row in older and 'aria-expanded="false"' in older
+    details = older.split(f'id="llm-run-{old_id}" hidden>')[1].split("</section>")[0]
+    assert "<h3>LLM suggestion</h3>" in details and "<li>Old reason</li>" in details
+    assert "Old reasoning" in details and f"llm_verdicts #{old_id}" in details
+
+
 def test_answer_text_is_escaped(web_client, db):
     insert_url(db, URL, classification="unclassified")
     insert_verdict(db, reasons=json.dumps(["<script>alert(1)</script>"]), raw_response="<b>x</b>")
