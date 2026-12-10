@@ -1,0 +1,141 @@
+"""AI tab of the URL detail and AI button of the URL list (LLM suggestions, beta)."""
+
+import json
+
+from tests.factories import _insert, insert_content, insert_url
+
+URL = "http://evil.test/lol.sh"
+
+
+def insert_verdict(db, url=URL, **overrides):
+    values = {
+        "url": url,
+        "verdict": "malicious",
+        "confidence": 0.91,
+        "context_levels": "L0,L2,L3",
+        "model": "gpt-oss-120b",
+        "prompt_version": "beta-1",
+        "tokens_in": 3184,
+        "tokens_out": 212,
+        "reasoning_tokens": 655,
+        "latency_ms": 8420,
+        "created_at": "2026-12-09T07:12:44+00:00",
+        "reasons": json.dumps(["Session pipes the script into bash", "Script edits sshd_config"]),
+        "reasoning": "The URL serves a shell script.",
+        "raw_response": '{"verdict": "malicious"}',
+    }
+    values.update(overrides)
+    return _insert(db, "llm_verdicts", values).lastrowid
+
+
+def detail(web_client, tab="ai", url=URL):
+    return web_client.get("/detail", query_string={"url": url, "tab": tab}).get_data(as_text=True)
+
+
+def test_ai_tab_shows_the_latest_suggestion(web_client, db):
+    insert_url(db, URL, classification="unclassified")
+    content_id = insert_content(db, b"#!/bin/sh\n", magika_description="Bash script")
+    run_id = insert_verdict(db, content_id=content_id)
+
+    page = detail(web_client)
+
+    assert 'class="detail-tab ai-tab active"' in page and '<span class="tab-badge">1</span>' in page
+    assert (
+        "Latest LLM suggestion" in page
+        and '<span class="llm-pill malicious">malicious</span>' in page
+    )
+    assert 'style="width:91%"' in page and "91 %" in page
+    assert "<li>Session pipes the script into bash</li>" in page
+    assert "3,184 in &middot; 212 out (655 reasoning)" in page and "8.4 s" in page
+    assert f"content #{content_id} &middot; Bash script" in page
+    assert f"llm_verdicts #{run_id}" in page and "2026-12-09 07:12:44 UTC" in page
+    assert '<span class="lvl on" title="sent to the model"><b>L2</b> sessions</span>' in page
+    assert '<span class="lvl " title="not sent"><b>L1</b> metadata</span>' in page
+    assert "The URL serves a shell script." in page and "Raw response" in page
+    assert "Older runs" not in page
+
+
+def test_older_runs_and_errors(web_client, db):
+    insert_url(db, URL, classification="unclassified")
+    insert_verdict(
+        db,
+        created_at="2026-12-08T16:40:02+00:00",
+        verdict="unknown",
+        confidence=0.55,
+        context_levels="L0",
+    )
+    insert_verdict(
+        db,
+        created_at="2026-12-09T06:58:10+00:00",
+        verdict=None,
+        confidence=None,
+        reasons=None,
+        reasoning=None,
+        raw_response=None,
+        tokens_in=None,
+        tokens_out=None,
+        latency_ms=None,
+        error="Request failed: Timeout",
+    )
+
+    page = detail(web_client)
+
+    latest = page.split("Older runs")[0]
+    assert '<span class="llm-pill error">error</span>' in latest
+    assert "<strong>No verdict:</strong> Request failed: Timeout" in latest
+    assert "Raw response" not in latest and "The model gave no reasons." not in latest
+    older = page.split("Older runs")[1]
+    assert (
+        "2026-12-08 16:40:02" in older and '<span class="llm-pill unknown">unknown</span>' in older
+    )
+
+
+def test_answer_text_is_escaped(web_client, db):
+    insert_url(db, URL, classification="unclassified")
+    insert_verdict(db, reasons=json.dumps(["<script>alert(1)</script>"]), raw_response="<b>x</b>")
+
+    page = detail(web_client)
+
+    assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
+
+
+def test_unclassified_url_without_runs_has_an_empty_tab(web_client, db):
+    insert_url(db, URL, classification="unclassified")
+
+    page = detail(web_client)
+
+    assert "No LLM suggestion for this URL yet" in page and 'class="tab-badge">0' not in page
+
+
+def test_classified_url_without_runs_has_no_ai_tab(web_client, db):
+    insert_url(db, URL, classification="malicious")
+
+    page = detail(web_client)
+
+    assert (
+        "ai-tab" not in page and "Latest LLM suggestion" not in page
+    )  # falls back to the overview
+
+
+def test_classified_url_keeps_its_runs(web_client, db):
+    insert_url(db, URL, classification="malicious")
+    insert_verdict(db)
+
+    assert "Latest LLM suggestion" in detail(web_client)
+
+
+def test_detail_works_without_the_llm_verdicts_table(web_client, db):
+    insert_url(db, URL, classification="unclassified")
+    db.execute("DROP TABLE llm_verdicts")
+
+    assert "No LLM suggestion for this URL yet" in detail(web_client)
+
+
+def test_list_has_the_ai_button_for_unclassified_urls_only(web_client, db):
+    insert_url(db, URL, classification="unclassified")
+    insert_url(db, "http://bad.test/x", classification="malicious")
+
+    page = web_client.get("/").get_data(as_text=True)
+
+    assert page.count("btn-beta") == 1
+    assert "tab=ai" in page and "lol.sh" in page.split("btn-beta")[0].rsplit("<tr", 1)[1]

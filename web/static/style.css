@@ -2,6 +2,7 @@
 @import url(detail.css);
 @import url(edit_detail.css);
 @import url(bulk_edit.css);
+@import url(ai_beta.css);
 
 /* Theme tokens (Figma mockup: zinc greys + cyan accent). Dark is the default;
    the header toggle sets data-theme="light"|"dark" on <html>. */

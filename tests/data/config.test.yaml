@@ -67,6 +67,20 @@ ha_recheck_hours: 12
 ha_stats_interval_minutes: 10
 ha_environment_id: 330
 
+llm_url: "https://llm.test/v1"
+llm_key: "test-llm-key"
+llm_model: "test-model"
+llm_timeout: 120
+llm_temperature: 0
+llm_max_tokens: 2000
+llm_response_format: "json_schema"
+llm_extra_body: {}
+llm_context_levels: [L0, L1, L2, L3, L4]
+llm_max_session_chars: 4000
+llm_max_content_chars: 4000
+llm_batch_size: 50
+llm_request_delay: 1
+
 hna_url: "https://feeds.honeynet.asia/url/latest-url-unique.csv"
 
 tpot_url: "https://tpot.test/urls/long?days=1"

@@ -51,3 +51,4 @@ exclude = ["^venv/", "^helper_dev_notes_scripts_etc/"]
 module = ["tests.*"]
 disallow_untyped_defs = false
 disallow_incomplete_defs = false
+disallow_untyped_calls = false

@@ -126,7 +126,26 @@ ha_recheck_hours: 12 # minimal age of a stored result before the hash is queried
 ha_stats_interval_minutes: 10 # evaluator logs Hybrid Analysis usage (requests/min, 429s) this often
 ha_environment_id: 330 # environment of evaluator submissions and default one offered in the web UI (330 = Linux Ubuntu 24.04 64 bit)
 # evaluator (its own submissions) / activity_scanner (web UI submissions) fetch the report this many minutes after the submission, then leave it to the daily run
-ha_fetch_schedule_minutes: [10, 20, 30] 
+ha_fetch_schedule_minutes: [10, 20, 30]
+
+# LLM suggestions (beta, bin/llm_classifier.py) - OpenAI-compatible chat completions API
+# (e-INFRA CZ: https://docs.cerit.io/en/docs/ai-as-a-service/ai-api). URLs that stay
+# unclassified are sent with the context selected below; the verdict is only stored in
+# the llm_verdicts table and shown in the web UI, the classification is never changed.
+# Disabled while llm_key is not set.
+llm_url: "https://llm.ai.e-infra.cz/v1"
+llm_key: "!!! CHANGE THIS !!!"
+llm_model: "gpt-oss-120b" # full model name, not an alias (aliases are re-pointed by the provider)
+llm_timeout: 120 # seconds per request
+llm_temperature: 0
+llm_max_tokens: 2000 # includes the reasoning tokens of reasoning models
+llm_response_format: "json_schema" # json_schema / json_object / none
+llm_extra_body: {} # extra request fields, e.g. {chat_template_kwargs: {enable_thinking: false}}
+llm_context_levels: [L0] # e.g. [L0, L1, L2, L3, L4]; L0 URL, L1 metadata, L2 sessions, L3 content, L4 VT / sandbox facts
+llm_max_session_chars: 4000 # per URL, all sessions together
+llm_max_content_chars: 4000 # excerpt of the latest text content
+llm_batch_size: 50 # URLs per run
+llm_request_delay: 1 # seconds between requests (the API allows 4 parallel requests per key)
 # Honeynet.Asia
 hna_url: "https://feeds.honeynet.asia/url/latest-url-unique.csv"
 

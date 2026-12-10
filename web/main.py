@@ -592,8 +592,25 @@ def list_all():
     return render_template('list_all.html', user=user, is_anon=is_anonymous(user), url_list=url_list, order=order, key=order_key, show=show, adding=adding, add_results=add_results, page=page, page_count=page_count, filter_params=filter_params, sources=sources, reasons=reasons, selected_reasons=selected_reasons, record_count=record_count, total_count=total_count, filters_active=filters_active, can_cancel=can_cancel, active_filter_count=active_filter_count, filter_count=len(filter_groups), content_type_categories=CONTENT_TYPE_CATEGORIES)
 
 
-# Tabs of the URL detail page
-DETAIL_TABS = ("overview", "content", "sources", "sandbox", "class_history")
+# Tabs of the URL detail page ("ai" = LLM suggestions, beta)
+DETAIL_TABS = ("overview", "content", "sources", "sandbox", "class_history", "ai")
+# Context levels of the LLM suggestions (common/llm_context.py) and their labels
+LLM_LEVELS = {"L0": "URL", "L1": "metadata", "L2": "sessions", "L3": "content", "L4": "VT / sandbox"}
+
+
+def _llm_run(row):
+    """One llm_verdicts row (see the query in detail()) as a dict for the AI tab."""
+    keys = ("id", "verdict", "confidence", "reasons", "raw_response", "reasoning", "error",
+            "context_levels", "model", "prompt_version", "tokens_in", "tokens_out",
+            "reasoning_tokens", "latency_ms", "created_at", "content_id", "content_label")
+    run = dict(zip(keys, row))
+    try:
+        reasons = json.loads(run["reasons"]) if run["reasons"] else []
+    except ValueError:
+        reasons = []
+    run["reasons"] = [str(r) for r in reasons] if isinstance(reasons, list) else []
+    run["levels"] = (run["context_levels"] or "").split(",")
+    return run
 
 
 class URLDetail:
@@ -696,6 +713,24 @@ def detail():
         except Exception:
             class_history = []
 
+        # AI tab (beta): LLM suggestions, newest first; empty before migration 015.
+        try:
+            llm_runs = [_llm_run(r) for r in db.execute("""
+                SELECT v.id, v.verdict, v.confidence, v.reasons, v.raw_response, v.reasoning, v.error,
+                       v.context_levels, v.model, v.prompt_version, v.tokens_in, v.tokens_out,
+                       v.reasoning_tokens, v.latency_ms, v.created_at, v.content_id,
+                       COALESCE(c.magika_description, c.mime_type)
+                FROM llm_verdicts AS v LEFT JOIN content AS c ON c.id = v.content_id
+                WHERE v.url = ?
+                ORDER BY v.created_at DESC, v.id DESC
+            """, (url,)).fetchall()]
+        except Exception:
+            llm_runs = []
+        # The tab exists only for unclassified URLs or ones that already have an LLM run
+        has_ai_tab = url_detail.classification == "unclassified" or bool(llm_runs)
+        if tab == "ai" and not has_ai_tab:
+            tab = "overview"
+
         # Privacy gate: public/unauthenticated viewers must not see the names
         # of analysts who edited classifications manually. System-script actors
         # (evaluator, session-ddos, ...) stay intact. We anonymise by replacing
@@ -791,6 +826,7 @@ def detail():
             "sources": len(observations),
             "sandbox": sum(1 for e in sandbox_entries if e["ha"] and e["ha"].get("tested")),
             "class_history": len(class_history),
+            "ai": len(llm_runs),
         }
 
     # count not active days
@@ -832,6 +868,7 @@ def detail():
         observations=observations, tab_counts=tab_counts,
         unrecorded_sightings=unrecorded_sightings, observations_since=observations_since,
         class_history=class_history,
+        llm_runs=llm_runs, has_ai_tab=has_ai_tab, llm_levels=LLM_LEVELS,
         derived_from=derived_from, derived_from_in_db=derived_from_in_db,
         content_versions=content_versions,
         content_range_start=content_range_start,
