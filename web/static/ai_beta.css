@@ -95,3 +95,7 @@
 tr.llm-run-row[aria-expanded="true"] .llm-run-caret { transform: rotate(90deg); border-left-color: var(--beta); }
 .detail .sources-table tr.llm-run-detail > td { padding: 4px 0 14px; background: transparent; }
 .detail .sources-table tr.llm-run-detail .llm-latest { margin-bottom: 0; }
+
+/* URL list: AI suggestion filter (beta) */
+#list_all .filter-ai-beta select { border-color: var(--beta-line); }
+#list_all .filter-ai-beta select:focus { border-color: var(--beta); }

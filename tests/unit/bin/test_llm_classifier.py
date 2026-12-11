@@ -97,3 +97,19 @@ def test_rate_limit_stops_and_leaves_the_url_for_the_next_run(db, config, http_m
 def test_exits_without_llm_key(make_config):
     with pytest.raises(SystemExit):
         llm_classifier.main(["--config", make_config(llm_key="!!! CHANGE THIS !!!")._test_path])
+
+
+def test_levels_option_overrides_the_config(db, make_config, http_mock):
+    http_mock.add("POST", API, json=ANSWER)
+    insert_url(db, "http://evil.test/a", classification="unclassified")
+    config = make_config(llm_context_levels=["L0"])
+
+    llm_classifier.main(["--config", config._test_path, "--levels", "l0,L2,L4"])
+
+    levels = db.execute("SELECT context_levels FROM llm_verdicts").fetchone()[0]
+    assert levels == "L0,L2,L4"
+
+
+def test_unknown_level_is_rejected(config):
+    with pytest.raises(SystemExit):
+        llm_classifier.main(["--config", config._test_path, "--levels", "L0,L9"])
