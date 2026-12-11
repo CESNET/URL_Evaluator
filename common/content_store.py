@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 # Filesystem helpers
 # ---------------------------------------------------------------------------
 
-def ensure_content_dir(content_dir):
+def ensure_content_dir(content_dir: str) -> None:
     """Create the content storage directory if it does not exist yet."""
     try:
         os.makedirs(content_dir, exist_ok=True)
@@ -164,7 +164,7 @@ def _delete_ids_generic(db, table, column, ids):
     return deleted
 
 
-def delete_urls(db, urls):
+def delete_urls(db: Any, urls: list[str]) -> int:  # noqa: ANN401
     """
     Delete one or more URLs (and, thanks to ON DELETE CASCADE, every record
     bound to them: observations, classification_history, url_session,
@@ -179,7 +179,7 @@ def delete_urls(db, urls):
     return _delete_ids_generic(db, "urls", "url", urls)
 
 
-def content_ids_for_urls(db, urls):
+def content_ids_for_urls(db: Any, urls: list[str]) -> set[tuple[int, str]]:  # noqa: ANN401
     """
     Return a set of (content_id, file_path) pairs referenced by download
     observations of the given URLs -- used to decide (after the URLs are
@@ -206,7 +206,8 @@ def content_ids_for_urls(db, urls):
 ORPHAN_GRACE_HOURS = 1
 
 
-def cleanup_orphan_content(db, candidates=None, remove_files=True):
+def cleanup_orphan_content(db: Any, candidates: Any = None,  # noqa: ANN401
+                           remove_files: bool = True) -> dict[str, Any]:
     """
     Conditional disk/DB cleanup of deduplicated content (F7).
 
@@ -316,7 +317,7 @@ FETCH_ERRORS = {
 }
 
 
-def fetch_error_from_exception(exc):
+def fetch_error_from_exception(exc: BaseException) -> str:
     """Map a requests exception raised by the fetch to a FETCH_ERRORS key."""
     if isinstance(exc, requests.exceptions.Timeout):
         return "timeout"
@@ -392,7 +393,8 @@ def classify_content(db, content_id, data=None, file_path=None):
         return None
 
 
-def get_or_create_content(db, content_dir, data, mime_type=None, url=None):
+def get_or_create_content(db: Any, content_dir: str, data: bytes,  # noqa: ANN401
+                          mime_type: str | None = None, url: str | None = None) -> dict[str, Any] | None:
     """
     Insert a content row for `data` (deduplicated by SHA-256) and store the
     payload on disk if it is new.
@@ -464,17 +466,17 @@ def latest_content_id(db, url):
     return row[0] if row else None
 
 
-def record_download_observation(
-    db,
-    url,
-    content_id=None,
-    fetched_at=None,
-    source_ip=None,
-    status_code=None,
-    response_headers=None,
-    change_type=None,
-    fetch_error=None,
-):
+def record_download_observation(  # noqa: PLR0913
+    db: Any,  # noqa: ANN401
+    url: str,
+    content_id: int | None = None,
+    fetched_at: str | None = None,
+    source_ip: str | None = None,
+    status_code: int | None = None,
+    response_headers: Any = None,  # noqa: ANN401
+    change_type: str | None = None,
+    fetch_error: str | None = None,
+) -> int | None:
     """
     Append one row to ``download_observations``.
 

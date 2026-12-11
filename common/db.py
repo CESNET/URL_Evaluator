@@ -40,7 +40,7 @@ class SQLiteWrapper:
         logger.debug("Closing the connection")
         self.close()
 
-    def close(self):
+    def close(self) -> None:
         """
         Close the DB connection
         """
@@ -114,7 +114,8 @@ class SQLiteWrapper:
             self.conn.rollback()
             raise
 
-    def record_classification(self, url, classification, reason=None, note=None, actor="system"):
+    def record_classification(self, url: str, classification: str, reason: str | None = None,
+                              note: str | None = None, actor: str = "system") -> None:
         """
         Append one entry to the classification_history audit trail for `url`.
 

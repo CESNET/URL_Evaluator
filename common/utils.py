@@ -2,6 +2,7 @@ import regex
 import hashlib
 import logging
 from collections import Counter, defaultdict
+from typing import Any
 from urllib.parse import urlparse
 
 try:
@@ -48,14 +49,14 @@ def extract_urls(command: str):
     return [url.strip() for url in url_capture_regex.findall(command)]
 
 
-def extract_commands(content: str):
+def extract_commands(content: str) -> str:
     """
     Extract shell commands from downloaded content
     """
     return "\n".join([cmd.strip() for cmd in command_capture_regex.findall(content)])
 
 
-def is_valid(url: str):
+def is_valid(url: str) -> bool:
     """
     Check whether a URL is valid
     """
@@ -152,7 +153,7 @@ def add_urls_bulk(db, urls, source="Manual", seen_date=None, username=None):
     return result
 
 
-def mark_source_urls_malicious(db, url, actor):
+def mark_source_urls_malicious(db: Any, url: str, actor: str) -> list[str]:  # noqa: ANN401
     """
     Back-propagation: mark the URLs that `url` was downloaded from
     (discovered_urls.src_url) malicious, whatever their classification is,
@@ -169,7 +170,9 @@ def mark_source_urls_malicious(db, url, actor):
     return sources
 
 
-def process_new_session(db, config, session, idea_id, detect_time, source, source_url, honeynet=None):
+def process_new_session(db: Any, config: Any, session: str, idea_id: str | None,  # noqa: ANN401, PLR0913
+                        detect_time: str, source: str, source_url: str | None,
+                        honeynet: str | None = None) -> list[str]:
     """
     Process a new session:
       1. Extract URLs from shell commands and store them into the DB

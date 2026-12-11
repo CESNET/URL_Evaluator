@@ -100,7 +100,7 @@ def test_unclassified_payload_is_classified_by_its_hybrid_analysis_report(
             (200, {}, json.dumps(report)) if request.url.endswith(hashlib.sha256(elf).hexdigest())
             else (404, {}, json.dumps(load_json("ha", "not_found.json")))))
         clock.move_to("2026-01-01 12:10:05")
-        evaluator_mod.fetch_job.run()
+        evaluator_mod._state.fetch_job.run()
 
     assert classification(db, payload) == ("malicious", "Hybrid Analysis check", "yes")
     # back-propagation: the loader downloaded the malicious payload
