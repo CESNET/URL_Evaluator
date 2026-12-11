@@ -2,7 +2,10 @@
 
 import json
 
+import pytest
+
 from tests.factories import _insert, insert_content, insert_url
+from tests.web.test_list_all import filter_form
 
 URL = "http://evil.test/lol.sh"
 
@@ -158,3 +161,48 @@ def test_list_has_the_ai_button_for_unclassified_urls_only(web_client, db):
 
     assert page.count("btn-beta") == 1
     assert "tab=ai" in page and "lol.sh" in page.split("btn-beta")[0].rsplit("<tr", 1)[1]
+
+
+@pytest.mark.parametrize(
+    "ai_verdict, expected",
+    [
+        ("malicious", {"http://a.test/new-malicious"}),  # its older harmless run does not count
+        ("harmless", set()),
+        ("unknown", {"http://b.test/unknown"}),
+        ("error", {"http://c.test/error"}),
+        ("none", {"http://d.test/no-run"}),
+        (
+            "bogus",
+            {
+                "http://a.test/new-malicious",
+                "http://b.test/unknown",
+                "http://c.test/error",
+                "http://d.test/no-run",
+            },
+        ),  # unknown values never reach the SQL
+    ],
+)
+def test_list_filter_by_newest_ai_suggestion(web_client, db, ai_verdict, expected):
+    urls = [
+        "http://a.test/new-malicious",
+        "http://b.test/unknown",
+        "http://c.test/error",
+        "http://d.test/no-run",
+    ]
+    for url in urls:
+        insert_url(db, url, classification="unclassified")
+    insert_verdict(db, urls[0], verdict="harmless", created_at="2026-12-08T10:00:00+00:00")
+    insert_verdict(db, urls[0], verdict="malicious", created_at="2026-12-09T10:00:00+00:00")
+    insert_verdict(db, urls[1], verdict="unknown")
+    insert_verdict(db, urls[2], verdict=None, error="HTTP 500")
+
+    page = web_client.post("/", data=filter_form(ai_verdict=ai_verdict)).get_data(as_text=True)
+
+    assert {url for url in urls if f'title="{url}"' in page} == expected
+
+
+def test_list_filter_is_marked_as_ai_beta(web_client, db):
+    page = web_client.get("/").get_data(as_text=True)
+
+    assert 'AI suggestion <span class="beta-tag">beta</span>' in page
+    assert '<option  value="none">No suggestion yet</option>' in page

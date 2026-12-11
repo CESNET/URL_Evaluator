@@ -28,13 +28,17 @@ PENDING_URLS = """
     SELECT url FROM urls
     WHERE classification = 'unclassified'
       AND IFNULL(classification_reason, '') != 'VT limit exceeded'
-      AND url NOT IN (SELECT url FROM llm_verdicts)
 """
 
 
-def classify(db: SQLiteWrapper, config: Config, url: str) -> dict[str, object]:
-    """Ask the LLM about `url` and return the llm_verdicts row (raises LLMRateLimitError)."""
-    context = llm_context.build_context(db, config, url)
+def classify(
+    db: SQLiteWrapper, config: Config, url: str, levels: list[str] | None = None
+) -> dict[str, object]:
+    """Ask the LLM about `url` and return the llm_verdicts row (raises LLMRateLimitError).
+
+    `levels` overrides llm_context_levels of the config.
+    """
+    context = llm_context.build_context(db, config, url, levels)
     row: dict[str, object] = {
         "url": url,
         "content_id": context["content_id"],
@@ -84,6 +88,15 @@ def classify(db: SQLiteWrapper, config: Config, url: str) -> dict[str, object]:
     return row
 
 
+def _parse_levels(value: str) -> list[str]:
+    """Comma-separated context levels from the command line ("L0,L2" -> ["L0", "L2"])."""
+    levels = [level.strip().upper() for level in value.split(",") if level.strip()]
+    unknown = [level for level in levels if level not in llm_context.LEVELS]
+    if unknown:
+        raise argparse.ArgumentTypeError(f"unknown level(s): {', '.join(unknown)}")
+    return levels
+
+
 def main(argv: list[str] | None = None) -> None:
     """Process all pending URLs once."""
     parser = argparse.ArgumentParser(description="LLM suggestions for unclassified URLs (beta).")
@@ -92,6 +105,11 @@ def main(argv: list[str] | None = None) -> None:
         "-c",
         default="/etc/url_evaluator/config.yaml",
         help="Path to evaluator config file",
+    )
+    parser.add_argument(
+        "--levels",
+        type=_parse_levels,
+        help="Context levels to send, e.g. L0,L1,L2,L3,L4 (overrides llm_context_levels)",
     )
     parser.add_argument("--verbose", "-v", action="store_true", help="Verbose mode")
     args = parser.parse_args(argv)
@@ -111,7 +129,7 @@ def main(argv: list[str] | None = None) -> None:
         logger.info(f"{len(urls)} URL(s) to process")
         for number, url in enumerate(urls, 1):
             try:
-                row = classify(db, config, url)
+                row = classify(db, config, url, args.levels)
             except llm_client.LLMRateLimitError as e:
                 logger.warning(f"Stopped: {e}; the rest is processed by the next run")
                 break
