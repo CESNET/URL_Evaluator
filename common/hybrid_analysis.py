@@ -33,7 +33,7 @@ import logging
 import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Optional
 
 import requests
 
@@ -103,7 +103,7 @@ _request_statuses = Counter()
 _last_api_limits = None
 
 
-def reset_request_stats():
+def reset_request_stats() -> None:
     """Forget all recorded API requests (call at the start of a run)."""
     global _last_api_limits
     with _stats_lock:
@@ -112,7 +112,7 @@ def reset_request_stats():
         _last_api_limits = None
 
 
-def request_stats():
+def request_stats() -> dict[str, Any]:
     """
     Summary of the API requests recorded since reset_request_stats():
     total count, count per HTTP status (or exception name), the highest number
@@ -178,7 +178,7 @@ def _api_settings(config):
     return getattr(config, "ha_url", None) or DEFAULT_API_URL, key
 
 
-def is_enabled(config):
+def is_enabled(config: Any) -> bool:  # noqa: ANN401
     return _api_settings(config)[1] is not None
 
 
@@ -216,7 +216,7 @@ def _rate_limited():
         return _blocked_until is not None and datetime.now(timezone.utc) < _blocked_until
 
 
-def paused_until():
+def paused_until() -> Optional[datetime]:
     """Return when lookups resume after an HTTP 429 (UTC datetime), or None when not paused."""
     with _lock:
         if _blocked_until is not None and datetime.now(timezone.utc) < _blocked_until:
@@ -340,7 +340,7 @@ def is_submittable(lookup):
     return bool(lookup) and lookup.get("http_status") == 404 and not is_outdated_lookup(lookup)
 
 
-def classification_from_lookup(lookup):
+def classification_from_lookup(lookup: Optional[dict[str, Any]]) -> Optional[dict[str, str]]:
     """
     URL classification from the Overview verdict of a found report:
     ``{classification, classification_reason[, threat_label]}``, or None when
@@ -413,7 +413,8 @@ def check_content(db, config, content_id, sha256, force=False):
     return check_content_outcome(db, config, content_id, sha256, force)[0]
 
 
-def check_content_outcome(db, config, content_id, sha256, force=False):
+def check_content_outcome(db: Any, config: Any, content_id: Optional[int],  # noqa: ANN401
+                          sha256: Optional[str], force: bool = False) -> tuple[Any, str]:
     """
     Same as check_content(), but returns ``(result, outcome)`` where outcome is
       * 'checked' -- the API answered now (200 / 404) and the result was stored
@@ -612,7 +613,8 @@ def finish_submissions(db, sha256, lookup):
         classify_urls(db, sha256, lookup)
 
 
-def submit_content(db, config, content_id, file_path, sha256, user, environment_id):
+def submit_content(db: Any, config: Any, content_id: int, file_path: str,  # noqa: ANN401, PLR0913
+                   sha256: str, user: str, environment_id: int) -> tuple[Any, str]:
     """
     Submit a stored content sample to Hybrid Analysis on behalf of `user`.
 

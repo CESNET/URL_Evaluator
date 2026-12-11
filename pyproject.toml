@@ -2,7 +2,7 @@
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py39"
 # .gitignore is respected by default (venv/, helper_dev_notes_scripts_etc/, ...)
 
 [tool.ruff.lint]
@@ -22,6 +22,7 @@ select = [
     "PTH",      # pathlib instead of os.path
     "RET",      # return statements
     "ERA",      # commented-out code
+    "FA102",    # PEP 604 `X | Y` annotations crash on the server's Python 3.9
 ]
 
 [tool.ruff.lint.pydocstyle]

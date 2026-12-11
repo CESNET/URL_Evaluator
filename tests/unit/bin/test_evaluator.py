@@ -174,19 +174,19 @@ def test_vt_daily_quota_postpones_evaluation(evaluator_mod, http_mock, config, d
     result = evaluator_mod.evaluate_url(URL)
 
     assert (result["evaluated"], result["eval_later"]) == ("no", "yes")
-    assert evaluator_mod.vt_daily_quota_exceeded is True
+    assert evaluator_mod._state.vt_daily_quota_exceeded is True
     assert apis["vt_file"].call_count == 0
 
 
 def test_vt_minute_quota_waits(evaluator_mod, http_mock, no_sleep):
     mock_vt(http_mock, "urls")
-    evaluator_mod.vt_minute_quota_cnt = evaluator_mod.vt_minute_quota
-    evaluator_mod.vt_minute_quota_timestamp = datetime.now(timezone.utc)
+    evaluator_mod._state.vt_minute_quota_cnt = evaluator_mod._state.vt_minute_quota
+    evaluator_mod._state.vt_minute_quota_timestamp = datetime.now(timezone.utc)
 
     evaluator_mod.vt_request("URL", "id")
 
     assert len(no_sleep) == 1 and 55 < no_sleep[0] <= 60
-    assert evaluator_mod.vt_minute_quota_cnt == 1
+    assert evaluator_mod._state.vt_minute_quota_cnt == 1
 
 
 def test_unreachable_url(evaluator_mod, http_mock, config, db):
@@ -285,7 +285,7 @@ def test_scheduled_fetch_of_evaluator_submission_classifies_url(evaluator_mod, h
     mock_ha_overview(http_mock, config, status=200)
 
     with freeze_time("2026-01-01 12:10:05"):
-        evaluator_mod.fetch_job.run()
+        evaluator_mod._state.fetch_job.run()
 
     assert db.execute("SELECT classification, classification_reason, threat_label FROM urls WHERE url = ?",
                       (URL,)).fetchone() == ("malicious", "Hybrid Analysis check", "Linux.Mirai")
@@ -337,7 +337,7 @@ def test_storage_failure_does_not_break_classification(init_bin, make_config, ht
     ev = init_bin("evaluator", make_config(content_dir=str(not_a_dir)))
     insert_url(db, URL)
     serve(http_mock)
-    mock_external_apis(http_mock, ev.config, mb_known=True)
+    mock_external_apis(http_mock, ev._state.config, mb_known=True)
 
     result = ev.evaluate_url(URL)
 
@@ -448,7 +448,7 @@ def test_blacklist_download_error_is_not_cached(evaluator_mod, http_mock, config
     http_mock.get(config.urlhaus_blacklist_url, body=requests.exceptions.ConnectionError())
 
     assert evaluator_mod.is_blacklisted(URL) is False
-    assert evaluator_mod.blacklist == [] and evaluator_mod.bl_last_updated is None
+    assert evaluator_mod._state.blacklist == [] and evaluator_mod._state.bl_last_updated is None
 
 
 # --- VirusTotal ---
@@ -457,14 +457,14 @@ def test_vt_daily_quota_is_reset_the_next_day(evaluator_mod, http_mock):
     call = mock_vt(http_mock, "urls", "url_malicious.json")
 
     with freeze_time("2026-01-01 23:00:00") as clock:
-        evaluator_mod.vt_daily_quota_exceeded = True
-        evaluator_mod.vt_daily_quota_timestamp = datetime.now(timezone.utc)
+        evaluator_mod._state.vt_daily_quota_exceeded = True
+        evaluator_mod._state.vt_daily_quota_timestamp = datetime.now(timezone.utc)
         assert evaluator_mod.vt_request("URL", "id")["classification_reason"] == "VT limit exceeded"
         assert call.call_count == 0
         clock.tick(timedelta(hours=2))
         assert evaluator_mod.vt_request("URL", "id")["classification"] == "malicious"
 
-    assert evaluator_mod.vt_daily_quota_exceeded is False
+    assert evaluator_mod._state.vt_daily_quota_exceeded is False
 
 
 def test_vt_inconclusive_stats(evaluator_mod, http_mock):
@@ -483,14 +483,14 @@ def test_vt_unexpected_status_is_no_entry(evaluator_mod, http_mock):
     result = evaluator_mod.vt_request("URL", "id")
 
     assert (result["classification"], result["classification_reason"]) == ("unclassified", "No entry")
-    assert evaluator_mod.vt_daily_quota_exceeded is False
+    assert evaluator_mod._state.vt_daily_quota_exceeded is False
 
 
 def test_next_url_skips_postponed_urls_while_vt_quota_is_exceeded(evaluator_mod, db):
     insert_url(db, "http://postponed.test/", eval_later="yes")
 
     assert evaluator_mod.next_url() == "http://postponed.test/"
-    evaluator_mod.vt_daily_quota_exceeded = True
+    evaluator_mod._state.vt_daily_quota_exceeded = True
     assert evaluator_mod.next_url() is None
     insert_url(db, "http://new.test/")
     assert evaluator_mod.next_url() == "http://new.test/"
@@ -539,7 +539,7 @@ def test_stored_content_lookup_is_saved(evaluator_mod, http_mock, config, db):
 
     info = json.loads(db.execute("SELECT sandbox_info FROM content").fetchone()[0])
     assert info["hybrid_analysis"]["http_status"] == 404 and info["hybrid_analysis"]["tested"] is False
-    assert evaluator_mod.ha_url_stats["checked"] == 1
+    assert evaluator_mod._state.ha_url_stats["checked"] == 1
 
 
 def test_rate_limited_lookup_pauses_submission(evaluator_mod, http_mock, config, db):
@@ -552,7 +552,7 @@ def test_rate_limited_lookup_pauses_submission(evaluator_mod, http_mock, config,
     result = evaluator_mod.evaluate_url(URL)
 
     assert result["classification"] == "unclassified"
-    assert evaluator_mod.ha_url_stats["rate_limited"] == 1
+    assert evaluator_mod._state.ha_url_stats["rate_limited"] == 1
     assert apis["ha_submit"].call_count == 0
     assert db.execute("SELECT COUNT(*) FROM sandbox_submissions").fetchone()[0] == 0
 
@@ -578,7 +578,7 @@ def test_rejected_submission_is_logged_as_error(evaluator_mod, http_mock, config
     assert evaluator_mod.evaluate_url(URL)["classification"] == "unclassified"
     assert db.execute("SELECT submitted_by, status, next_fetch_at FROM sandbox_submissions").fetchone() == (
         "evaluator", "error", None)
-    assert evaluator_mod.ha_url_stats["submit_submit_failed"] == 1
+    assert evaluator_mod._state.ha_url_stats["submit_submit_failed"] == 1
 
 
 def test_suspicious_report_neither_classifies_nor_submits(evaluator_mod, http_mock, config, db):
@@ -599,7 +599,7 @@ def test_hybrid_analysis_disabled_without_api_key(init_bin, make_config, http_mo
     ev = init_bin("evaluator", make_config(ha_key="!!! CHANGE THIS !!!"))
     insert_url(db, URL)
     serve(http_mock)
-    apis = mock_external_apis(http_mock, ev.config)
+    apis = mock_external_apis(http_mock, ev._state.config)
 
     assert ev.evaluate_url(URL)["classification"] == "unclassified"
     assert apis["ha"].call_count == 0 and apis["ha_submit"].call_count == 0
@@ -607,21 +607,21 @@ def test_hybrid_analysis_disabled_without_api_key(init_bin, make_config, http_mo
 
 def test_ha_usage_is_logged_once_per_interval(evaluator_mod, caplog):
     caplog.set_level(logging.INFO, logger="evaluator.py")
-    evaluator_mod.ha_url_stats["checked"] = 3
-    evaluator_mod.ha_stats_started = time.monotonic()
+    evaluator_mod._state.ha_url_stats["checked"] = 3
+    evaluator_mod._state.ha_stats_started = time.monotonic()
 
     evaluator_mod._log_ha_usage_if_ha_stats_interval_minutes_reached()
-    assert "Hybrid Analysis (last" not in caplog.text and evaluator_mod.ha_url_stats["checked"] == 3
+    assert "Hybrid Analysis (last" not in caplog.text and evaluator_mod._state.ha_url_stats["checked"] == 3
 
-    evaluator_mod.ha_stats_started -= 10 * 60  # ha_stats_interval_minutes = 10
+    evaluator_mod._state.ha_stats_started -= 10 * 60  # ha_stats_interval_minutes = 10
     evaluator_mod._log_ha_usage_if_ha_stats_interval_minutes_reached()
     assert "3 URLs with hash successfully checked" in caplog.text
-    assert not any(evaluator_mod.ha_url_stats.values())  # a new window starts
+    assert not any(evaluator_mod._state.ha_url_stats.values())  # a new window starts
 
 
 def test_ha_usage_is_logged_on_shutdown(evaluator_mod, caplog):
     caplog.set_level(logging.INFO, logger="evaluator.py")
-    evaluator_mod.ha_url_stats["failed"] = 1
+    evaluator_mod._state.ha_url_stats["failed"] = 1
 
     evaluator_mod._log_ha_usage_if_ha_stats_interval_minutes_reached(force=True)
 
@@ -677,7 +677,7 @@ def test_domain_flood_deletes_url_and_stops_pipeline(make_config, init_bin, http
     ev = _flood(make_config, init_bin, db)
     insert_url(db, URL)
     serve(http_mock)
-    apis = mock_external_apis(http_mock, ev.config)
+    apis = mock_external_apis(http_mock, ev._state.config)
 
     assert ev.process_url(URL) is None
 
@@ -690,7 +690,7 @@ def test_domain_at_threshold_is_not_a_flood(make_config, init_bin, http_mock, db
     ev = _flood(make_config, init_bin, db, limit=3)
     insert_url(db, URL)
     serve(http_mock, body=b"#!/bin/sh\necho hi\n")  # dropper.sh would add a nested URL of the same domain
-    mock_external_apis(http_mock, ev.config, blacklist=[URL])
+    mock_external_apis(http_mock, ev._state.config, blacklist=[URL])
 
     assert ev.evaluate_url(URL)["classification_reason"] == "Blacklist check"
     assert db.execute("SELECT COUNT(*) FROM urls").fetchone()[0] == 3
@@ -701,7 +701,7 @@ def test_malicious_url_of_flooded_domain_is_evaluated(make_config, init_bin, htt
     ev = _flood(make_config, init_bin, db)
     insert_url(db, URL, classification="malicious")
     serve(http_mock)
-    mock_external_apis(http_mock, ev.config, blacklist=[URL])
+    mock_external_apis(http_mock, ev._state.config, blacklist=[URL])
 
     assert ev.process_url(URL)["classification"] == "malicious"
 
@@ -767,12 +767,12 @@ def test_vt_answer_without_stats_is_no_entry(evaluator_mod, http_mock):
 
 def test_vt_minute_quota_does_not_wait_after_60_s(evaluator_mod, http_mock, no_sleep):
     mock_vt(http_mock, "urls")
-    evaluator_mod.vt_minute_quota_cnt = evaluator_mod.vt_minute_quota
-    evaluator_mod.vt_minute_quota_timestamp = datetime.now(timezone.utc) - timedelta(seconds=61)
+    evaluator_mod._state.vt_minute_quota_cnt = evaluator_mod._state.vt_minute_quota
+    evaluator_mod._state.vt_minute_quota_timestamp = datetime.now(timezone.utc) - timedelta(seconds=61)
 
     evaluator_mod.vt_request("URL", "id")
 
-    assert no_sleep == [] and evaluator_mod.vt_minute_quota_cnt == 1
+    assert no_sleep == [] and evaluator_mod._state.vt_minute_quota_cnt == 1
 
 
 def test_postponed_url_is_stored_without_history(evaluator_mod, http_mock, config, db):
@@ -856,7 +856,7 @@ def test_unclassified_script_that_could_not_be_stored_is_not_submitted(init_bin,
     ev = init_bin("evaluator", make_config(content_dir=str(not_a_dir)))
     insert_url(db, URL)
     serve(http_mock)
-    apis = mock_external_apis(http_mock, ev.config)
+    apis = mock_external_apis(http_mock, ev._state.config)
 
     assert ev.evaluate_url(URL)["classification"] == "unclassified"
     assert apis["ha"].call_count == 0 and apis["ha_submit"].call_count == 0
@@ -894,7 +894,7 @@ def test_lookup_skipped_while_ha_is_paused(evaluator_mod, http_mock, config, db)
     apis = mock_external_apis(http_mock, config)
 
     assert evaluator_mod.evaluate_url(URL)["classification"] == "unclassified"
-    assert (evaluator_mod.ha_url_stats["skipped"], evaluator_mod.ha_url_stats["rate_limited"]) == (1, 1)
+    assert (evaluator_mod._state.ha_url_stats["skipped"], evaluator_mod._state.ha_url_stats["rate_limited"]) == (1, 1)
     assert apis["ha"].call_count == 0 and apis["ha_submit"].call_count == 0
 
 
@@ -905,19 +905,19 @@ def test_failed_lookup_does_not_break_evaluation(evaluator_mod, http_mock, confi
     http_mock.replace(responses.GET, re.compile(f"{config.ha_url}/overview/.+"), json={"message": "x"}, status=500)
 
     assert evaluator_mod.evaluate_url(URL)["classification"] == "malicious"
-    assert evaluator_mod.ha_url_stats["failed"] == 1
+    assert evaluator_mod._state.ha_url_stats["failed"] == 1
 
 
 # --- Main loop helpers ---
 
 def test_ha_usage_window_without_activity_logs_nothing(evaluator_mod, caplog):
     caplog.set_level(logging.INFO, logger="evaluator.py")
-    evaluator_mod.ha_stats_started -= 10 * 60
+    evaluator_mod._state.ha_stats_started -= 10 * 60
 
     evaluator_mod._log_ha_usage_if_ha_stats_interval_minutes_reached()
 
     assert "Hybrid Analysis" not in caplog.text
-    assert time.monotonic() - evaluator_mod.ha_stats_started < 60  # a new window starts
+    assert time.monotonic() - evaluator_mod._state.ha_stats_started < 60  # a new window starts
 
 
 def test_ha_usage_warns_on_rate_limit(evaluator_mod, http_mock, config, caplog):
@@ -931,8 +931,8 @@ def test_ha_usage_warns_on_rate_limit(evaluator_mod, http_mock, config, caplog):
 
 
 def test_sigint_handler_stops_the_main_loop(evaluator_mod):
-    evaluator_mod.running_flag = True
+    evaluator_mod._state.running_flag = True
 
     evaluator_mod.sigint_handler(signal.SIGTERM, None)
 
-    assert evaluator_mod.running_flag is False
+    assert evaluator_mod._state.running_flag is False

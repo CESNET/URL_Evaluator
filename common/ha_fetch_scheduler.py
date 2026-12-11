@@ -22,6 +22,7 @@ import logging
 import threading
 from collections import Counter
 from datetime import datetime, timezone
+from typing import Any, Optional
 
 from common import hybrid_analysis as ha
 from common.db import SQLiteWrapper
@@ -189,14 +190,14 @@ class FetchJob:
     `by_evaluator`: which submissions this process fetches (see fetch_due_results).
     """
 
-    def __init__(self, config, by_evaluator=None):
+    def __init__(self, config: Any, by_evaluator: Optional[bool] = None) -> None:  # noqa: ANN401
         self.config = config
         self.by_evaluator = by_evaluator
         # A poll still waiting on Hybrid Analysis makes the next tick skip,
         # so a due submission is not fetched (and its API quota spent) twice.
         self._lock = threading.Lock()
 
-    def schedule(self, scheduler):
+    def schedule(self, scheduler: Any) -> None:  # noqa: ANN401
         """Register the job in an APScheduler `scheduler`."""
         logging.getLogger("apscheduler.executors.default").addFilter(_FETCH_JOB_RUNS_AS_DEBUG)
         scheduler.add_job(self.run, "interval", seconds=POLL_SECONDS)

@@ -27,6 +27,7 @@ read, so callers never break because of the classifier.
 
 import logging
 import threading
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ def is_available():
     return _get_magika() is not None
 
 
-def category_info(category: str | None) -> dict[str, str]:
+def category_info(category: Optional[str]) -> dict[str, str]:
     """Return {label, severity} for a stored category (None-safe)."""
     label, severity = CATEGORIES.get(category or "", (category or "Not classified", "low"))
     return {"label": label, "severity": severity}

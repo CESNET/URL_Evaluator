@@ -22,7 +22,7 @@ import ipaddress
 import logging
 import socket
 import time
-from typing import NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -108,7 +108,7 @@ def _settings(config):
     return limit, deadline, allow_private
 
 
-def fetch(url, config, proxies=None):
+def fetch(url: str, config: Any, proxies: Optional[dict[str, str]] = None) -> FetchResult:  # noqa: ANN401
     """
     GET `url` (following up to MAX_REDIRECTS redirects) and read its body
     within the limits described in the module docstring. Returns a
