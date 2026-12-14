@@ -81,7 +81,7 @@ def test_known_hash_on_malwarebazaar(evaluator_mod, http_mock, config, db):
 
 def test_malicious_on_virustotal_url_check(evaluator_mod, http_mock, config, db):
     insert_url(db, URL)
-    serve(http_mock)
+    serve(http_mock, status=404)  # the VT URL report classifies only a URL without content
     mock_external_apis(http_mock, config, vt_url="url_malicious.json")
 
     result = evaluator_mod.evaluate_url(URL)
@@ -112,7 +112,8 @@ def test_unknown_everywhere(evaluator_mod, http_mock, config, db):
 
     assert (result["classification"], result["classification_reason"]) == ("unclassified", "No entry")
     assert result["evaluated"] == "yes"
-    assert apis["mb"].call_count == apis["vt_url"].call_count == apis["vt_file"].call_count == 1
+    assert apis["mb"].call_count == apis["vt_file"].call_count == 1
+    assert apis["vt_url"].call_count == 0  # a URL with content is classified by its content
 
 
 OTHER_URL = "http://other.test:40040/i"
@@ -140,13 +141,16 @@ def test_same_content_does_not_inherit_url_level_classification(evaluator_mod, h
     insert_url(db, OTHER_URL)
     serve(http_mock)
     serve(http_mock, url=OTHER_URL)
-    apis = mock_external_apis(http_mock, config, vt_url="url_malicious.json")
-    evaluator_mod.process_url(URL)  # VT URL check -> malicious, says nothing about the content
+    apis = mock_external_apis(http_mock, config, blacklist=[URL])
+    evaluator_mod.process_url(URL)  # blacklist -> malicious, says nothing about the content
 
     result = evaluator_mod.evaluate_url(OTHER_URL)
 
-    assert (result["classification"], result["classification_reason"]) == ("malicious", "VT URL check")
-    assert apis["vt_url"].call_count == 2
+    assert (result["classification"], result["classification_reason"]) == (
+        "unclassified",
+        "No entry",
+    )
+    assert apis["mb"].call_count == apis["vt_file"].call_count == 1  # only for OTHER_URL
 
 
 def test_same_content_with_conflicting_classifications_is_not_inherited(evaluator_mod, http_mock, config, db):
@@ -169,13 +173,13 @@ def test_same_content_with_conflicting_classifications_is_not_inherited(evaluato
 def test_vt_daily_quota_postpones_evaluation(evaluator_mod, http_mock, config, db):
     insert_url(db, URL)
     serve(http_mock)
-    apis = mock_external_apis(http_mock, config, vt_url="quota_exceeded.json")
+    apis = mock_external_apis(http_mock, config, vt_file="quota_exceeded.json")
 
     result = evaluator_mod.evaluate_url(URL)
 
     assert (result["evaluated"], result["eval_later"]) == ("no", "yes")
     assert evaluator_mod._state.vt_daily_quota_exceeded is True
-    assert apis["vt_file"].call_count == 0
+    assert apis["ha_submit"].call_count == 0
 
 
 def test_vt_minute_quota_waits(evaluator_mod, http_mock, no_sleep):
@@ -251,11 +255,13 @@ def test_unclassified_other_content_is_not_submitted(evaluator_mod, http_mock, c
     assert db.execute("SELECT COUNT(*) FROM sandbox_submissions").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("vt_url", ["url_malicious.json", "quota_exceeded.json"])
-def test_classified_or_postponed_url_is_not_submitted(evaluator_mod, http_mock, config, db, vt_url):
+@pytest.mark.parametrize("vt_file", ["file_harmless.json", "quota_exceeded.json"])
+def test_classified_or_postponed_url_is_not_submitted(
+    evaluator_mod, http_mock, config, db, vt_file
+):
     insert_url(db, URL)
     serve(http_mock)
-    apis = mock_external_apis(http_mock, config, vt_url=vt_url)
+    apis = mock_external_apis(http_mock, config, vt_file=vt_file)
 
     evaluator_mod.evaluate_url(URL)
 
@@ -394,8 +400,8 @@ def test_download_errors_are_unreachable(evaluator_mod, http_mock, config, db, e
     (Content(None, None, "2097152", None),
      {"classification": "unclassified", "classification_reason": "File too large", "content_size": "2097152"}),
 ])
-def test_analyze_content_without_usable_body(evaluator_mod, http_mock, content, expected):
-    assert evaluator_mod.analyze_content(content) == expected
+def test_vt_file_check_without_usable_body(evaluator_mod, http_mock, content, expected):
+    assert evaluator_mod.vt_file_check(content) == expected
     assert len(http_mock.calls) == 0  # no VirusTotal lookup
 
 
@@ -649,7 +655,7 @@ def test_pipeline_follows_readme_order(evaluator_mod, http_mock, config, db):
     evaluator_mod.evaluate_url(URL)
 
     order = list(dict.fromkeys(_service(call, config) for call in http_mock.calls))
-    assert order == ["download", "ha", "blacklist", "mb", "vt_url", "vt_file", "ha_submit"]
+    assert order == ["download", "ha", "blacklist", "mb", "vt_file", "ha_submit"]
 
 
 def test_malwarebazaar_is_queried_once(evaluator_mod, http_mock, config, db):
@@ -724,38 +730,62 @@ def test_vt_quota_does_not_postpone_unreachable_url(evaluator_mod, http_mock, co
     assert (result["evaluated"], result["eval_later"]) == ("yes", "no")
 
 
-def test_inconclusive_vt_url_check_is_kept_when_file_is_unknown(evaluator_mod, http_mock, config, db):
+def test_inconclusive_vt_file_check_is_kept(evaluator_mod, http_mock, config, db):
     insert_url(db, URL)
     serve(http_mock)
     mock_external_apis(http_mock, config)
-    http_mock.replace(responses.GET, re.compile(re.escape(VT_API + "urls/") + ".+"), json={"data": {"attributes": {
-        "last_analysis_stats": {"malicious": 1, "harmless": 1, "undetected": 8}}}})
+    http_mock.replace(
+        responses.GET,
+        re.compile(re.escape(VT_API + "files/") + ".+"),
+        json={
+            "data": {
+                "attributes": {
+                    "last_analysis_stats": {"malicious": 1, "harmless": 1, "undetected": 8}
+                }
+            }
+        },
+    )
 
     result = evaluator_mod.evaluate_url(URL)
 
-    assert (result["classification"], result["classification_reason"]) == ("unclassified", "VT URL check inconclusive")
+    assert (result["classification"], result["classification_reason"]) == (
+        "unclassified",
+        "VT file check inconclusive",
+    )
     assert '"undetected": 8' in result["vt_stats"]
     assert result["hash"] == hashlib.sha1(SCRIPT).hexdigest()
 
 
-def test_inconclusive_vt_url_check_is_kept_without_content(evaluator_mod, http_mock, config, db):
+def test_inconclusive_vt_url_check_without_content_is_unreachable(
+    evaluator_mod, http_mock, config, db
+):
     insert_url(db, URL)
     serve(http_mock, status=404)
     mock_external_apis(http_mock, config)
     http_mock.replace(responses.GET, re.compile(re.escape(VT_API + "urls/") + ".+"), json={"data": {"attributes": {
         "last_analysis_stats": {"malicious": 1, "harmless": 1, "undetected": 8}}}})
 
-    assert evaluator_mod.evaluate_url(URL)["classification_reason"] == "VT URL check inconclusive"
+    result = evaluator_mod.evaluate_url(URL)
+
+    assert (result["classification"], result["classification_reason"]) == (
+        "unreachable",
+        "No content",
+    )
+    assert '"undetected": 8' in result["vt_stats"]
 
 
-def test_http_error_without_content_is_no_content(evaluator_mod, http_mock, config, db):
+def test_http_error_without_content_is_unreachable(evaluator_mod, http_mock, config, db):
     insert_url(db, URL)
     serve(http_mock, status=404)
     apis = mock_external_apis(http_mock, config)
 
     result = evaluator_mod.evaluate_url(URL)
 
-    assert (result["classification"], result["classification_reason"]) == ("unclassified", "No content")
+    assert (result["classification"], result["classification_reason"]) == (
+        "unreachable",
+        "No content",
+    )
+    assert apis["vt_url"].call_count == 1
     assert apis["mb"].call_count == apis["vt_file"].call_count == 0
 
 
@@ -778,7 +808,7 @@ def test_vt_minute_quota_does_not_wait_after_60_s(evaluator_mod, http_mock, no_s
 def test_postponed_url_is_stored_without_history(evaluator_mod, http_mock, config, db):
     insert_url(db, URL)
     serve(http_mock)
-    mock_external_apis(http_mock, config, vt_url="quota_exceeded.json")
+    mock_external_apis(http_mock, config, vt_file="quota_exceeded.json")
 
     evaluator_mod.process_url(URL)
 
@@ -800,14 +830,19 @@ def test_invalid_content_length_is_not_unreachable(evaluator_mod, http_mock, con
     assert db.execute("SELECT status_code, change_type FROM download_observations").fetchone() == (200, "initial")
 
 
-def test_unexpected_download_error_is_not_unreachable(evaluator_mod, http_mock, config, db, monkeypatch):
+def test_unexpected_download_error_is_not_a_connection_error(
+    evaluator_mod, http_mock, config, db, monkeypatch
+):
     insert_url(db, URL)
     mock_external_apis(http_mock, config)
     monkeypatch.setattr(evaluator_mod, "_fetch_and_store_content", lambda url: 1 / 0)
 
     result = evaluator_mod.evaluate_url(URL)
 
-    assert (result["classification"], result["classification_reason"]) == ("unclassified", "No content")
+    assert (result["classification"], result["classification_reason"]) == (
+        "unreachable",
+        "No content",
+    )
 
 
 def test_unsupported_scheme_is_unreachable(evaluator_mod, http_mock, config, db):
@@ -901,7 +936,7 @@ def test_lookup_skipped_while_ha_is_paused(evaluator_mod, http_mock, config, db)
 def test_failed_lookup_does_not_break_evaluation(evaluator_mod, http_mock, config, db):
     insert_url(db, URL)
     serve(http_mock, body=b"<html>x</html>", content_type="text/html")
-    mock_external_apis(http_mock, config, vt_url="url_malicious.json")
+    mock_external_apis(http_mock, config, mb_known=True)
     http_mock.replace(responses.GET, re.compile(f"{config.ha_url}/overview/.+"), json={"message": "x"}, status=500)
 
     assert evaluator_mod.evaluate_url(URL)["classification"] == "malicious"

@@ -59,7 +59,7 @@ def test_malicious_payload_marks_its_loader_malicious(
 def test_vt_quota_postpones_url_until_reset(evaluator_mod, httpserver, http_mock, external_apis, run_evaluator, db):
     url = insert_url(db, httpserver.url_for("/a.sh"))
     httpserver.expect_request("/a.sh").respond_with_data("echo hi\n", content_type="text/plain")
-    apis = external_apis(vt_url="quota_exceeded.json")
+    apis = external_apis(vt_file="quota_exceeded.json")
 
     with freeze_time("2026-01-01 23:00:00") as clock:
         assert run_evaluator(evaluator_mod) == [url]
@@ -71,7 +71,7 @@ def test_vt_quota_postpones_url_until_reset(evaluator_mod, httpserver, http_mock
         # The daily quota is reset at midnight (UTC): the postponed URL is evaluated again,
         # even when no new URL arrives in the meantime
         clock.tick(timedelta(hours=2))
-        http_mock.replace(responses.GET, apis["vt_url"].url, json=load_json("vt", "not_found.json"), status=404)
+        http_mock.replace(responses.GET, apis["vt_file"].url, json=load_json("vt", "not_found.json"), status=404)
         assert run_evaluator(evaluator_mod) == [url]
 
     assert classification(db, url) == ("unclassified", "No entry", "yes")

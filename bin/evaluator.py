@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from pathlib import Path
 from types import FrameType
-from typing import Any, NamedTuple, Optional, Union
+from typing import Any, NamedTuple, Optional, Union, cast
 
 import magic
 import requests
@@ -297,7 +297,7 @@ def _find_stored_auto_submit_content(url: str, body: bytes) -> Optional[tuple[An
     return (*row, sha256)
 
 
-def _submit_unclassified_content(url: str, body: Optional[bytes]) -> Optional[Result]:
+def ha_file_check(url: str, body: Optional[bytes]) -> Optional[Result]:
     """Classify an unclassified URL by Hybrid Analysis, or submit its content there.
 
     When the stored content is an executable or a script, classify the URL by
@@ -482,11 +482,16 @@ def _fetch_and_store_content(url: str) -> Content:
 
 
 # Reasons that classify a URL by its content alone; only these are inherited
-# by other URLs serving the same content (same_content_classification).
+# by other URLs serving the same content (get_same_content_classification).
 CONTENT_REASONS = ("MB file check", "VT file check", "Hybrid Analysis check", "Same content")
 
 
-def same_content_classification(url: str, body: Optional[bytes]) -> Optional[Result]:
+def is_same_content(url: str, body: Optional[bytes]) -> bool:
+    """Return True when another URL with the same content is classified by its content alone."""
+    return get_same_content_classification(url, body) is not None
+
+
+def get_same_content_classification(url: str, body: Optional[bytes]) -> Optional[Result]:
     """Return the classification of another URL that served the same content.
 
     The other URL must be evaluated, serve the same content (same SHA-256) and
@@ -564,7 +569,12 @@ def mb_file_check(sha1: str) -> Optional[Result]:
     return None
 
 
-def analyze_content(content: Content) -> Result:
+def vt_url_lookup(url: str) -> Result:
+    """Classify `url` by its VirusTotal URL report."""
+    return vt_request("URL", urlsafe_b64encode(url.encode()).decode().strip("="))
+
+
+def vt_file_check(content: Content) -> Result:
     """Classify the downloaded `content` by its SHA-1 hash on VirusTotal.
 
     `content` comes from _fetch_and_store_content; MalwareBazaar is checked
@@ -635,15 +645,31 @@ def _delete_flood_urls(urls_to_delete: list[str]) -> None:
             logger.warning(f"Orphan content cleanup failed (domain flood): {e}")
 
 
-def check_domain_threshold(url: str) -> bool:
-    """Check the total number of URLs from the same domain.
+def _url_domain(url: str) -> Optional[str]:
+    """Return the domain stored with `url`, None when the URL is not in the DB."""
+    row = _state.db.execute("SELECT domain FROM urls WHERE url=?", (url,)).fetchone()
+    return row[0] if row else None
 
-    If a threshold is exceeded, all non-malicious URLs from the domain are
-    deleted (probably a DDoS attack). Returns True when `url` itself was deleted.
+
+def is_above_domain_threshold(url: str) -> bool:
+    """Return True when the domain of `url` has more URLs than same_domain_all_sessions.
+
+    Such a domain is probably a DDoS target.
     """
-    if not (row := _state.db.execute("SELECT domain FROM urls WHERE url=?", (url,)).fetchone()):
+    if not (domain := _url_domain(url)):
         return False
-    domain = row[0]
+    urls_from_domain = _state.db.execute(
+        "SELECT COUNT(*) FROM urls WHERE domain = ?", (domain,)
+    ).fetchone()[0]
+    return bool(urls_from_domain > _state.config.ddos_threshold["same_domain_all_sessions"])
+
+
+def delete_domain_flood_urls(url: str) -> bool:
+    """Delete all non-malicious URLs of the domain of `url` (with their orphaned content).
+
+    Returns True when `url` itself was deleted.
+    """
+    domain = _url_domain(url)
     # Only non-malicious URLs are flood candidates; parameterised (no string
     # interpolation) and cascaded via ON DELETE CASCADE to dependent tables.
     urls_to_delete = [
@@ -652,11 +678,6 @@ def check_domain_threshold(url: str) -> bool:
             (domain,),
         ).fetchall()
     ]
-    urls_from_domain = _state.db.execute(
-        "SELECT COUNT(*) FROM urls WHERE domain = ?", (domain,)
-    ).fetchone()[0]
-    if urls_from_domain <= _state.config.ddos_threshold["same_domain_all_sessions"]:
-        return False
     _delete_flood_urls(urls_to_delete)
     logger.info(f"Deleted {len(urls_to_delete)} URLs from domain {domain} "
                 f"(global threshold exceeded)")
@@ -665,7 +686,7 @@ def check_domain_threshold(url: str) -> bool:
     return url in urls_to_delete
 
 
-def _download_content(url: str) -> Optional[Content]:
+def download_content(url: str) -> Optional[Content]:
     """Download and store the content of `url`; None only on a network error.
 
     Network-level errors only mark the URL unreachable later; they must not
@@ -681,122 +702,116 @@ def _download_content(url: str) -> Optional[Content]:
         return NO_CONTENT
 
 
-def _classify_by_known_content(url: str, content: Optional[Content]) -> Optional[Result]:
-    """Classify the URL by already known content: same content as another URL, MalwareBazaar.
+def has_content(content: Optional[Content]) -> bool:
+    """Return True when a usable body was downloaded (its hashes are known)."""
+    return content is not None and content.sha1 is not None
 
-    Skipped when no usable body was downloaded. Returns None when nothing decides.
+
+def _no_content_reason(content: Optional[Content]) -> Result:
+    """Return why the URL has no content: no response, a too large or no usable body."""
+    if content is None:
+        return {"classification_reason": "Connection error"}
+    if content.size is not None:
+        return {"classification_reason": "File too large", "content_size": content.size}
+    return {"classification_reason": "No content"}
+
+
+def classify_without_content(url: str, content: Optional[Content], result: Result) -> Result:
+    """Classify a URL without downloaded content by its VirusTotal URL report.
+
+    Only the URL is classified; without a verdict it is unreachable (temporary
+    until the AI pipeline classifies it).
     """
-    if content is None or not content.sha1:
-        return None
-
-    # Same content as an already classified URL: inherit its classification,
-    # no MalwareBazaar / VirusTotal / Hybrid Analysis requests.
-    logger.debug("Checking URLs with the same content")
-    if same := same_content_classification(url, content.body):
-        result = {**same, "hash": content.sha1}
-        if content.size is not None:
-            result.update(content_size=content.size)
-        if content.mime:
-            result.update(file_mime_type=content.mime)
+    logger.debug("Checking VirusTotal URL")
+    result.update(**vt_url_lookup(url))
+    if result.get("classification") in ("malicious", "harmless"):
         return result
-    logger.debug("Not found")
-
-    # MalwareBazaar file-hash check (more specific than the VT URL check)
-    return mb_file_check(content.sha1)
-
-
-def _classify_by_content_hash(url: str, content: Content, result: Result) -> Result:
-    """Classify the URL by the VT file-hash lookup and Hybrid Analysis of its content.
-
-    `result` holds the inconclusive VT URL check, kept when nothing is found for the content.
-    """
-    logger.debug("Checking content hash")
-    cls = analyze_content(content)
-    if cls.get("classification_reason") == VT_LIMIT_REASON:
-        logger.debug(f"URL {url} will be re-evaluated after VirusTotal rate limit is reset")
-        result.update(evaluated="no", eval_later="yes")
-    else:
-        # Nothing found for the content: keep the VT URL result ('No entry' or
-        # 'inconclusive'); 'No content' / 'File too large' only replace 'No entry'.
-        if cls.get("classification_reason") == "No entry" or (
-                cls.get("classification_reason") in ("No content", "File too large")
-                and result.get("classification_reason") != "No entry"):
-            cls.update(**result)
-        result.update(**cls)
-
-    # Still unclassified: an executable or script content goes to Hybrid Analysis.
-    is_unclassified = (result.get("evaluated") == "yes"
-                       and result.get("classification") == "unclassified")
-    if is_unclassified and (ha := _submit_unclassified_content(url, content.body)):
-        result.update(**ha)
+    result.update(classification="unreachable", **_no_content_reason(content))
     return result
 
 
-def _classify_by_virustotal(url: str, content: Optional[Content], result: Result) -> Result:
-    """Classify the URL by the VT URL lookup, reachability and its content hash."""
-    logger.debug("Checking VirusTotal")
-    result.update(**vt_request("URL", urlsafe_b64encode(url.encode()).decode().strip("=")))
-    # VT limit hit: postpone the URL, unless it is unreachable (classified as such below).
-    if result.get("classification_reason") == VT_LIMIT_REASON and content is not None:
+def _content_details(content: Content) -> Result:
+    """Hash, size and MIME type of the downloaded content stored with the URL."""
+    details = {"hash": cast(str, content.sha1)}
+    if content.size is not None:
+        details.update(content_size=content.size)
+    if content.mime:
+        details.update(file_mime_type=content.mime)
+    return details
+
+
+def classify_with_content(url: str, content: Content, result: Result) -> Result:
+    """Classify a URL with downloaded content (the URL and its content).
+
+    Same content as a classified URL, MalwareBazaar, VirusTotal file report and
+    Hybrid Analysis; without a verdict the URL stays unclassified (until the AI
+    pipeline classifies it).
+    """
+    logger.debug("Checking URLs with the same content")
+    if is_same_content(url, content.body):
+        same = cast(Result, get_same_content_classification(url, content.body))
+        return {**result, **same, **_content_details(content)}
+
+    if mb := mb_file_check(cast(str, content.sha1)):
+        return {**result, **mb}
+
+    logger.debug("Checking content hash on VirusTotal")
+    result.update(**vt_file_check(content))
+    if result.get("classification_reason") == VT_LIMIT_REASON:
         logger.debug(f"URL {url} will be re-evaluated after VirusTotal rate limit is reset")
         result.update(evaluated="no", eval_later="yes")
         return result
     if result.get("classification") != "unclassified":
         return result
 
-    # Download failed on a network error (unreachable) and still unclassified
-    if content is None:
-        result.update(classification="unreachable", classification_reason="Connection error",
-                      evaluated="yes", eval_later="no")
-        return result
-    return _classify_by_content_hash(url, content, result)
+    # Still unclassified: an executable or script content goes to Hybrid Analysis.
+    if ha := ha_file_check(url, content.body):
+        result.update(**ha)
+    return result
 
 
 def evaluate_url(url: str) -> Optional[Result]:
     """Evaluate one URL (pipeline in bin/README.md).
 
-    1. Validity check (is_valid)
-    2. Global same-domain threshold (check_domain_threshold, deletes flood
-       URLs -- before the download, so a flood costs no requests)
-    3. Download and store the content, always (_fetch_and_store_content:
-       Magika classification + Hybrid Analysis SHA-256 lookup of new content)
-    4. URLhaus blacklist
-    4a. Same content as an already classified URL (same_content_classification)
-    5. MalwareBazaar lookup of the content's SHA-1
-    6. VirusTotal URL lookup
-    6a. Download failed on a network error and still unclassified ->
-        unreachable (Connection error)
-    7. VirusTotal file-hash lookup (analyze_content)
-    8. Still unclassified executable / script content: Hybrid Analysis report,
-       or submission of the content (_submit_unclassified_content)
+    1. URL format (is_valid) -> invalid
+    2. Global same-domain threshold (is_above_domain_threshold) -> the flood URLs
+       are deleted (delete_domain_flood_urls), before the download, so a flood
+       costs no requests
+    3. Download and store the content, always (download_content: SHA-1,
+       SHA-256, Magika file type, Hybrid Analysis SHA-256 lookup of new content)
+    4. URLhaus blacklist (is_blacklisted) -> malicious
+    5. Without content (has_content): VirusTotal URL report (vt_url_lookup),
+       without a verdict -> unreachable (classify_without_content)
+    6. With content: same content as a classified URL (is_same_content),
+       MalwareBazaar (mb_file_check), VirusTotal file report (vt_file_check),
+       Hybrid Analysis (ha_file_check), without a verdict -> unclassified
+       (classify_with_content)
     Returns a result dict, None when the URL was deleted by the domain
-    threshold, or evaluated=no/eval_later=yes when VT rate limit was hit.
+    threshold, or evaluated=no/eval_later=yes when the VT rate limit was hit
+    in step 6.
     """
     result = {"evaluated": "yes", "eval_later": "no"}
 
     logger.debug("Checking validity")
     if not is_valid(url):
         return {**result, "classification": "invalid", "classification_reason": "Invalid format"}
-    logger.debug("OK")
 
     logger.debug("Checking domain threshold")
-    if check_domain_threshold(url):
+    if is_above_domain_threshold(url) and delete_domain_flood_urls(url):
         return None
-    logger.debug("OK")
 
     # Always download & analyze content for the newly processed URL (even when
-    # the URL is already decided by the blacklist / VT below), so the Content
+    # the URL is already decided by the blacklist below), so the Content
     # tab has a sample + fetch history.
-    content = _download_content(url)
+    content = download_content(url)
 
     logger.debug("Checking evaluation blacklist")
     if is_blacklisted(url):
         return {**result, "classification": "malicious", "classification_reason": "Blacklist check"}
-    logger.debug("Not found")
 
-    if known := _classify_by_known_content(url, content):
-        return {**result, **known}
-    return _classify_by_virustotal(url, content, result)
+    if not has_content(content):
+        return classify_without_content(url, content, result)
+    return classify_with_content(url, cast(Content, content), result)
 
 
 def next_url() -> Optional[str]:
