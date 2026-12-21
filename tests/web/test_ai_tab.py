@@ -14,7 +14,7 @@ def insert_verdict(db, url=URL, **overrides):
     values = {
         "url": url,
         "verdict": "malicious",
-        "confidence": 0.91,
+        "confidence_level": "high",
         "context_levels": "L0,L2,L3",
         "model": "gpt-oss-120b",
         "prompt_version": "beta-1",
@@ -47,7 +47,7 @@ def test_ai_tab_shows_the_latest_suggestion(web_client, db):
         "Latest LLM suggestion" in page
         and '<span class="llm-pill malicious">malicious</span>' in page
     )
-    assert 'style="width:91%"' in page and "91 %" in page
+    assert '<span class="conf-level high">high</span>' in page
     assert "<li>Session pipes the script into bash</li>" in page
     assert "3,184 in &middot; 212 out (655 reasoning)" in page and "8.4 s" in page
     assert f"content #{content_id} &middot; Bash script" in page
@@ -86,20 +86,29 @@ def test_ai_tab_shows_the_temperature(web_client, db, temperature, expected):
     assert f"<tr><td>Temperature</td><td>{expected}</td></tr>" in detail(web_client)
 
 
+def test_old_runs_show_the_numeric_confidence(web_client, db):
+    insert_url(db, URL, classification="unclassified")
+    insert_verdict(db, confidence_level=None, confidence=0.91)
+
+    page = detail(web_client)
+
+    assert 'style="width:91%"' in page and "91 %" in page
+
+
 def test_older_runs_and_errors(web_client, db):
     insert_url(db, URL, classification="unclassified")
     insert_verdict(
         db,
         created_at="2026-12-08T16:40:02+00:00",
         verdict="unknown",
-        confidence=0.55,
+        confidence_level="low",
         context_levels="L0",
     )
     insert_verdict(
         db,
         created_at="2026-12-09T06:58:10+00:00",
         verdict=None,
-        confidence=None,
+        confidence_level=None,
         reasons=None,
         reasoning=None,
         raw_response=None,

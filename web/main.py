@@ -621,7 +621,7 @@ def _llm_run(row):
     keys = ("id", "verdict", "confidence", "reasons", "raw_response", "reasoning", "error",
             "context_levels", "model", "prompt_version", "tokens_in", "tokens_out",
             "reasoning_tokens", "latency_ms", "created_at", "content_id", "content_label",
-            "reasoning_effort", "temperature")
+            "reasoning_effort", "temperature", "confidence_level")
     run = dict(zip(keys, row))
     try:
         reasons = json.loads(run["reasons"]) if run["reasons"] else []
@@ -739,7 +739,7 @@ def detail():
                        v.context_levels, v.model, v.prompt_version, v.tokens_in, v.tokens_out,
                        v.reasoning_tokens, v.latency_ms, v.created_at, v.content_id,
                        COALESCE(c.magika_description, c.mime_type), v.reasoning_effort,
-                       v.temperature
+                       v.temperature, v.confidence_level
                 FROM llm_verdicts AS v LEFT JOIN content AS c ON c.id = v.content_id
                 WHERE v.url = ?
                 ORDER BY v.created_at DESC, v.id DESC

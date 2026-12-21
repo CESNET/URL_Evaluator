@@ -231,7 +231,7 @@ CREATE TABLE llm_verdicts
     url              TEXT NOT NULL REFERENCES urls(url) ON DELETE CASCADE,
     content_id       INTEGER REFERENCES content(id) ON DELETE SET NULL,  -- content version sent to the model
     verdict          TEXT CHECK (verdict IN ('malicious', 'harmless', 'unknown')),
-    confidence       REAL,                             -- 0..1
+    confidence       REAL,                             -- 0..1, only runs before migration 016
     reasons          TEXT,                             -- JSON list of short reasons
     raw_response     TEXT,                             -- answer of the model (message content)
     reasoning        TEXT,                             -- reasoning of the model (reasoning_content), if any
@@ -245,7 +245,8 @@ CREATE TABLE llm_verdicts
     latency_ms       INTEGER,
     created_at       TEXT NOT NULL,                    -- ISO timestamp (UTC)
     reasoning_effort TEXT,                             -- low / medium / high, NULL = server default
-    temperature      REAL                              -- sampling temperature sent to the model
+    temperature      REAL,                             -- sampling temperature sent to the model
+    confidence_level TEXT CHECK (confidence_level IN ('low', 'medium', 'high'))  -- replaces confidence
 );
 
 CREATE INDEX idx_llm_verdicts_url        ON llm_verdicts(url);

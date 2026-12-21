@@ -71,7 +71,7 @@ def classify(
         "url": url,
         "content_id": context["content_id"],
         "verdict": None,
-        "confidence": None,
+        "confidence_level": None,
         "reasons": None,
         "raw_response": None,
         "reasoning": None,
@@ -114,7 +114,7 @@ def classify(
         answer = llm_prompt.parse_verdict_response(response.text)
         row.update(
             verdict=answer["verdict"],
-            confidence=answer["confidence"],
+            confidence_level=answer["confidence"],
             reasons=json.dumps(answer["reasons"]),
             error=answer["parse_error"],
         )

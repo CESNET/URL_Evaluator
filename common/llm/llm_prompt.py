@@ -18,8 +18,9 @@ from typing import Any
 
 from common.llm import llm_sanitize
 
-PROMPT_VERSION = "beta-1"
+PROMPT_VERSION = "beta-2"
 VERDICTS = ("malicious", "harmless", "unknown")
+CONFIDENCE_LEVELS = ("low", "medium", "high")
 MAX_REASONS = 5
 MAX_REASON_CHARS = 300
 # Free-text fallback: the label is searched for at the end of the answer only.
@@ -32,7 +33,7 @@ VERDICT_SCHEMA: dict[str, Any] = {
     "required": ["verdict", "confidence", "reasons"],
     "properties": {
         "verdict": {"type": "string", "enum": list(VERDICTS)},
-        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "confidence": {"type": "string", "enum": list(CONFIDENCE_LEVELS)},
         "reasons": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_REASONS},
     },
 }
@@ -61,8 +62,14 @@ botnet / miner binaries, exploit or persistence scripts, attacker infrastructure
 check).
 - "unknown": the data does not allow a reliable decision.
 
+Confidence in the chosen verdict:
+- "high": the data contains clear, direct evidence for the verdict.
+- "medium": most signs point to the verdict, but the evidence is not conclusive.
+- "low": only weak or indirect signs, the verdict is close to a guess.
+
 Answer with JSON only, no other text: {{"verdict": "malicious" | "harmless" | "unknown", \
-"confidence": <number 0..1>, "reasons": [<at most {max_reasons} short reasons, in English>]}}"""
+"confidence": "low" | "medium" | "high", \
+"reasons": [<at most {max_reasons} short reasons, in English>]}}"""
 
 USER_PROMPT = """Assess the URL described by the data below. Context levels included: \
 {levels} (L0 URL, L1 metadata, L2 honeypot sessions, L3 downloaded content, L4 results of \
@@ -109,7 +116,7 @@ EXAMPLES: tuple[tuple[dict[str, Any], tuple[str, ...], dict[str, Any]], ...] = (
         ("L0", "L1", "L2", "L3"),
         {
             "verdict": "malicious",
-            "confidence": 0.95,
+            "confidence": "high",
             "reasons": [
                 "Payload for a MIPS IoT device in a /bins/ directory on a bare IP address",
                 "Session downloads it to /tmp, makes it executable, runs it and deletes it",
@@ -153,7 +160,7 @@ EXAMPLES: tuple[tuple[dict[str, Any], tuple[str, ...], dict[str, Any]], ...] = (
         ("L0", "L1", "L2", "L3"),
         {
             "verdict": "harmless",
-            "confidence": 0.9,
+            "confidence": "high",
             "reasons": [
                 "Official Ubuntu package repository metadata (InRelease)",
                 "Fetched by apt-get update; the attack tool comes from the repository, "
@@ -217,12 +224,10 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
     return None
 
 
-def _parse_confidence(value: object) -> float | None:
-    """Confidence as a number 0..1, None when missing or out of range."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if 0 <= number <= 1 else None
+def _parse_confidence(value: object) -> str | None:
+    """Confidence level (low / medium / high), None when missing or not one of them."""
+    level = str(value).strip().lower() if isinstance(value, str) else None
+    return level if level in CONFIDENCE_LEVELS else None
 
 
 def _sanitize_reasons(value: object) -> list[str]:

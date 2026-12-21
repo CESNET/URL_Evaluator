@@ -41,6 +41,12 @@
 .conf-track { position: relative; width: 70px; height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 .conf-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--beta); }
 .conf-num { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.conf-level {
+  display: inline-block; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 600;
+  color: var(--beta); border: 1px solid var(--beta-line); background: var(--beta-soft);
+}
+.conf-level.low { color: var(--text-muted); border-style: dashed; background: none; }
+.conf-level.high { color: #fff; background: var(--beta); border-color: var(--beta); }
 
 /* URL list: AI button */
 .list td.btn a + a { margin-left: 6px; }

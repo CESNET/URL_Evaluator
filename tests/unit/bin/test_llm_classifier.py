@@ -14,7 +14,7 @@ ANSWER = {
             "finish_reason": "stop",
             "message": {
                 "content": json.dumps(
-                    {"verdict": "malicious", "confidence": 0.9, "reasons": ["ELF in /bins/"]}
+                    {"verdict": "malicious", "confidence": "high", "reasons": ["ELF in /bins/"]}
                 )
             },
         }
@@ -24,7 +24,7 @@ ANSWER = {
 
 def verdicts(db):
     return db.execute(
-        "SELECT url, verdict, confidence, reasons, error, model, prompt_version "
+        "SELECT url, verdict, confidence_level, reasons, error, model, prompt_version "
         "FROM llm_verdicts ORDER BY id"
     ).fetchall()
 
@@ -44,11 +44,11 @@ def test_processes_only_unclassified_urls(db, config, http_mock):
         (
             "http://evil.test/bins/x86",
             "malicious",
-            0.9,
+            "high",
             '["ELF in /bins/"]',
             None,
             "test-model",
-            "beta-1",
+            "beta-2",
         )
     ]
     assert len(http_mock.calls) == 1
@@ -81,7 +81,7 @@ def test_api_error_is_stored(db, config, http_mock):
 
     run(config)
 
-    assert verdicts(db) == [("http://evil.test/a", None, None, None, "HTTP 500", None, "beta-1")]
+    assert verdicts(db) == [("http://evil.test/a", None, None, None, "HTTP 500", None, "beta-2")]
 
 
 def test_rate_limit_stops_and_leaves_the_url_for_the_next_run(db, config, http_mock):

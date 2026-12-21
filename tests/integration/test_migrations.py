@@ -107,7 +107,7 @@ def test_migrated_db_enforces_the_check_constraints():
     assert checked == {("urls", c) for c in ("classification", "reported", "evaluated", "status",
                                               "status_changed", "eval_later")} | {
         ("download_observations", "change_type"), ("sandbox_submissions", "status"), ("urlhaus_submissions", "status"),
-        ("llm_verdicts", "verdict")}
+        ("llm_verdicts", "verdict"), ("llm_verdicts", "confidence_level")}
 
     conn.execute("INSERT INTO download_observations (url, fetched_at, change_type) "
                  "VALUES ('http://evil.test/a.sh', '2025-03-01', 'content_changed')")

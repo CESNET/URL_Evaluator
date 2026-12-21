@@ -662,12 +662,13 @@
 
         {# ============ TAB: AI (LLM suggestions, beta, read-only; per mockup/AI_beta) ============ #}
         {% macro verdict_pill(verdict) %}{% if verdict %}<span class="llm-pill {{ verdict }}">{{ verdict }}</span>{% else %}<span class="llm-pill error">error</span>{% endif %}{% endmacro %}
+        {% macro confidence_badge(v) %}{% if v.confidence_level %}<span class="conf-level {{ v.confidence_level }}">{{ v.confidence_level }}</span>{% else %}{{ confidence_bar(v.confidence) }}{% endif %}{% endmacro %}
         {% macro confidence_bar(confidence) %}{% if confidence is none %}<span class="derived-none">&mdash;</span>{% else %}{% set pct = (confidence * 100)|round|int %}<span class="conf"><span class="conf-track"><span class="conf-fill" style="width:{{ pct }}%"></span></span><span class="conf-num">{{ pct }} %</span></span>{% endif %}{% endmacro %}
         {% macro latency(run) %}{% if run.latency_ms is none %}&mdash;{% else %}{{ "%.1f"|format(run.latency_ms / 1000) }} s{% endif %}{% endmacro %}
         {% macro run_card(v, title) %}
             <section class="llm-latest">
                 <div class="llm-latest-head">
-                    <h3>{{ title }}</h3>{{ verdict_pill(v.verdict) }}{{ confidence_bar(v.confidence) }}
+                    <h3>{{ title }}</h3>{{ verdict_pill(v.verdict) }}{{ confidence_badge(v) }}
                     <span class="spacer"></span><span class="derived-none">{{ v.created_at|fmt_ts }}</span>
                 </div>
                 <div class="llm-latest-body">
@@ -718,7 +719,7 @@
                         aria-controls="llm-run-{{ run.id }}" title="Show the details of this run">
                         <td class="mono"><span class="llm-run-caret" aria-hidden="true"></span>{{ (run.created_at|fmt_ts).replace(' UTC', '') }}</td>
                         <td>{{ verdict_pill(run.verdict) }}</td>
-                        <td>{{ confidence_bar(run.confidence) }}</td>
+                        <td>{{ confidence_badge(run) }}</td>
                         <td class="mono">{{ run.context_levels or '' }}</td>
                         <td class="mono">{{ run.model or '' }} &middot; {{ run.prompt_version or '' }}</td>
                         <td class="mono">{% if run.tokens_in is none %}&mdash;{% else %}{{ run.tokens_in }} / {{ run.tokens_out }}{% endif %}</td>
