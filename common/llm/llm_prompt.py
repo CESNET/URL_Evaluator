@@ -7,12 +7,14 @@
 - verdict_probability: confidence from logprobs of the verdict token
 """
 
+from __future__ import annotations
+
 import json
 import math
 import re
 from typing import Any
 
-from common import llm_sanitize
+from common.llm import llm_sanitize
 
 PROMPT_VERSION = "beta-1"
 VERDICTS = ("malicious", "harmless", "unknown")
@@ -208,7 +210,7 @@ def _json_object(text: str) -> dict[str, Any] | None:
 
 
 def _confidence(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     number = float(value)
     return number if 0 <= number <= 1 else None
@@ -219,7 +221,7 @@ def _reasons(value: object) -> list[str]:
     reasons = [
         llm_sanitize.sanitize_output(item, MAX_REASON_CHARS)
         for item in items
-        if isinstance(item, str | int | float) and not isinstance(item, bool)
+        if isinstance(item, (str, int, float)) and not isinstance(item, bool)
     ]
     return [reason for reason in reasons if reason][:MAX_REASONS]
 
@@ -279,7 +281,7 @@ def verdict_probability(logprobs: list[Any] | None, verdict: str) -> float | Non
         piece = token["token"].strip().strip('":').strip()
         if not piece:
             continue
-        if verdict.startswith(piece.lower()) and isinstance(token.get("logprob"), int | float):
+        if verdict.startswith(piece.lower()) and isinstance(token.get("logprob"), (int, float)):
             return math.exp(token["logprob"])
         return None
     return None

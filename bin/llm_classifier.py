@@ -18,9 +18,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from common import llm_client, llm_context, llm_prompt
 from common.config import Config
 from common.db import SQLiteWrapper
+from common.llm import llm_client, llm_context, llm_prompt
 
 logger = logging.getLogger("llm_classifier.py")
 

@@ -3,8 +3,8 @@ import re
 
 import pytest
 
-from common import llm_context, llm_sanitize
-from common.llm_context import build_context
+from common.llm import llm_context, llm_sanitize
+from common.llm.llm_context import build_context
 from tests.factories import (
     insert_content,
     insert_discovered,

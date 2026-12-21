@@ -8,6 +8,8 @@ stay unclassified. ``chat(config, messages)`` sends one request and returns an
 rate limit still applies after the retries).
 """
 
+from __future__ import annotations
+
 import logging
 import time
 from dataclasses import dataclass
@@ -31,7 +33,7 @@ RESPONSE_FORMATS = ("json_schema", "json_object", "none")
 class LLMError(Exception):
     """The request failed or the answer is unusable. `response` holds the answer, if any."""
 
-    def __init__(self, message: str, response: "LLMResponse | None" = None) -> None:
+    def __init__(self, message: str, response: LLMResponse | None = None) -> None:
         """Keep the (unusable) answer in `response` for its token usage."""
         super().__init__(message)
         self.response = response

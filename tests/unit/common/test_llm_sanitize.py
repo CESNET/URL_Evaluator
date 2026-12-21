@@ -1,7 +1,7 @@
 import pytest
 
-from common import llm_sanitize
-from common.llm_sanitize import (
+from common.llm import llm_sanitize
+from common.llm.llm_sanitize import (
     clean_text,
     defang,
     escape_url,

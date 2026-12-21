@@ -16,18 +16,21 @@ compare how much each of them helps):
   verdict (as facts only, the model is never asked about reputation).
 
 Every string that comes from attackers or from the database passes through
-``common.llm_sanitize`` before it enters the context; the result contains
+``common.llm.llm_sanitize`` before it enters the context; the result contains
 only plain, defanged text, numbers and lists (JSON serialisable).
 """
+
+from __future__ import annotations
 
 import json
 import logging
 from pathlib import Path
 from typing import Any
 
-from common import content_store, hybrid_analysis, llm_sanitize
+from common import content_store, hybrid_analysis
 from common.config import Config
 from common.db import SQLiteWrapper
+from common.llm import llm_sanitize
 
 logger = logging.getLogger(__name__)
 

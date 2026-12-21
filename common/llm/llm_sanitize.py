@@ -28,6 +28,8 @@ differ, and on ``scripts/escape_url_for_llm.py`` (URL encoding). Neither of
 them is imported or changed.
 """
 
+from __future__ import annotations
+
 import re
 import secrets
 import unicodedata

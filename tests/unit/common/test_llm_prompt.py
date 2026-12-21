@@ -4,9 +4,9 @@ import re
 
 import pytest
 
-from common import llm_prompt
-from common.llm_context import build_context
-from common.llm_prompt import build_messages, parse_response, verdict_probability
+from common.llm import llm_prompt
+from common.llm.llm_context import build_context
+from common.llm.llm_prompt import build_messages, parse_response, verdict_probability
 from tests.factories import insert_content, insert_download, insert_session, insert_url
 
 URL = "http://evil.test/a.sh"

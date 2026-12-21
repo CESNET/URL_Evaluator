@@ -612,7 +612,7 @@ def list_all():
 
 # Tabs of the URL detail page ("ai" = LLM suggestions, beta)
 DETAIL_TABS = ("overview", "content", "sources", "sandbox", "class_history", "ai")
-# Context levels of the LLM suggestions (common/llm_context.py) and their labels
+# Context levels of the LLM suggestions (common/llm/llm_context.py) and their labels
 LLM_LEVELS = {"L0": "URL", "L1": "metadata", "L2": "sessions", "L3": "content", "L4": "VT / sandbox"}
 
 

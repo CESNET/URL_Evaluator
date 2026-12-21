@@ -4,7 +4,7 @@ import logging
 import pytest
 import requests
 
-from common import llm_client
+from common.llm import llm_client
 
 URL = "https://llm.test/v1/chat/completions"
 MESSAGES = [{"role": "user", "content": "classify hxxp://203[.]0[.]113[.]7/bins/mips"}]
