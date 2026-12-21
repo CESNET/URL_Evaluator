@@ -9,7 +9,7 @@ text is made safe:
 
 * ``escape_url`` - a URL as a value in the prompt: invisible characters
   removed, IDNA host, percent-encoded outside a strict ASCII whitelist,
-  defanged and truncated,
+  defanged (also '@') and truncated,
 * ``defang`` - free text (sessions, content excerpts, answers): URLs, IP
   addresses and shell execution patterns are made neither clickable nor
   runnable, control characters and ANSI escapes are removed,
@@ -176,6 +176,7 @@ def text_excerpt(data: bytes | None, max_chars: int) -> str | None:
 # "-._~" are always kept by quote()). '%' is handled separately.
 _SAFE_URL_CHARS = ":/?#[]@!$&'()*+,;="
 _STRAY_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
+_AT_RE = re.compile(r"(?<!\[)@(?!\])")  # not the already defanged "[@]"
 
 
 def _encode_host(netloc: str) -> str:
@@ -211,7 +212,9 @@ def escape_url(url: object, max_len: int = DEFAULT_MAX_URL_LEN) -> str:
         pass  # malformed URL (e.g. bad IPv6) -> plain encoding below
     text = _STRAY_PERCENT.sub("%25", text)
     text = quote(text, safe=_SAFE_URL_CHARS + "%")
-    return truncate(defang(text), max_len)
+    # '@' defanged too: "google.com@evil.test" is a host after userinfo, not google.com
+    text = _AT_RE.sub("[@]", defang(text))
+    return truncate(text, max_len)
 
 
 # ---------------------------------------------------------------------------

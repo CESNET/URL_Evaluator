@@ -59,7 +59,8 @@ def test_defang_matches_session_summary():
             "hxxp://evil[.]test/a.sh",
         ),  # only the host is defanged, not the path
         ("http://203.0.113.7/bins/mips", "hxxp://203.0.113[.]7/bins/mips"),
-        ("http://user@evil.test:8080/x?q=1", "hxxp://user@evil[.]test:8080/x?q=1"),
+        ("http://user@evil.test:8080/x?q=1", "hxxp://user[@]evil[.]test:8080/x?q=1"),
+        ("https://google.com@evil.test/a", "hxxps://google[.]com[@]evil[.]test/a"),
         ("http://exämple.com/", "hxxp://xn--exmple-cua[.]com/"),  # IDN host -> punycode
         (
             "http://evil.test/a b\n<script>",
@@ -188,3 +189,9 @@ def test_sanitize_output_truncates():
 def test_preview_is_one_line():
     assert preview("a\nb\\c") == "a\\nb\\\\c"
     assert preview("z" * 20, limit=5) == "zzzzz... [20 chars]"
+
+
+def test_escape_url_twice_does_not_defang_at_again():
+    once = escape_url("http://user@evil.test/")
+
+    assert escape_url(once) == once
