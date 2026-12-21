@@ -94,7 +94,9 @@ def make_config(tmp_path, db_path, content_dir):
     def _make(**overrides):
         with open(CONFIG_TEMPLATE, encoding="utf-8") as f:
             values = yaml.safe_load(f)
-        values.update(db_path=db_path, content_dir=content_dir)
+        values.update(
+            db_path=db_path, content_dir=content_dir, llm_prompt_dir=str(tmp_path / "llm_prompts")
+        )
         values.update(overrides)
         path = tmp_path / f"config-{next(counter)}.yaml"
         path.write_text(yaml.safe_dump(values), encoding="utf-8")

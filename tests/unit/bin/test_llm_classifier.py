@@ -3,6 +3,7 @@ import json
 import pytest
 
 from bin import llm_classifier
+from common.llm.llm_prompt_store import load_prompt
 from tests.factories import insert_classification, insert_url
 
 API = "https://llm.test/v1/chat/completions"
@@ -141,3 +142,16 @@ def test_sent_temperature_is_stored(db, make_config, http_mock):
     llm_classifier.main(["--config", config._test_path])
 
     assert db.execute("SELECT temperature FROM llm_verdicts").fetchone()[0] == 0.7
+
+
+def test_exact_prompt_is_stored(db, config, http_mock):
+    call = http_mock.add("POST", API, json=ANSWER)
+    insert_url(db, "http://evil.test/a", classification="unclassified")
+
+    run(config)
+
+    template_id, input_id, tag = db.execute(
+        "SELECT template_id, input_id, data_tag FROM llm_verdicts"
+    ).fetchone()
+    stored = load_prompt(db, config.llm_prompt_dir, template_id, input_id, tag)
+    assert stored == json.loads(call.calls[0].request.body)["messages"]

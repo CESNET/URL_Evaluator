@@ -698,6 +698,10 @@
                 </div>
                 {% if v.reasoning %}<details class="llm-details"><summary>Reasoning of the model (reasoning_content)</summary><pre>{{ v.reasoning }}</pre></details>{% endif %}
                 {% if v.raw_response is not none %}<details class="llm-details"><summary>Raw response (message content)</summary><pre>{{ v.raw_response or '(empty)' }}</pre></details>{% endif %}
+                <details class="llm-details llm-prompt"><summary>Prompt sent to the model{% if v.prompt %} ({{ v.prompt|length }} messages){% endif %}</summary>
+                    {% if v.prompt %}{% for message in v.prompt %}<div class="llm-message"><div class="llm-role {{ message.role }}">{{ loop.index }}. {{ message.role }}{% if loop.last %} &middot; context of this URL{% elif message.role != 'system' %} &middot; few-shot example{% endif %}</div><pre>{{ message.content }}</pre></div>{% endfor %}
+                    {% else %}<p class="derived-none">The prompt of this run was not stored (older run or missing file).</p>{% endif %}
+                </details>
             </section>
         {% endmacro %}
         {% if tab == 'ai' %}

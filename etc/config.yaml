@@ -146,6 +146,7 @@ llm_max_session_chars: 4000 # per URL, all sessions together
 llm_max_content_chars: 4000 # excerpt of the latest text content
 llm_batch_size: 50 # URLs per run
 llm_request_delay: 1 # seconds between requests (the API allows 4 parallel requests per key)
+llm_prompt_dir: "/data/url_evaluator/llm_prompts" # exact prompts of LLM runs, deduplicated (like content_dir)
 # Honeynet.Asia
 hna_url: "https://feeds.honeynet.asia/url/latest-url-unique.csv"
 

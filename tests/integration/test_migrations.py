@@ -102,12 +102,12 @@ def test_migrations_give_the_fresh_schema():
 def test_migrated_db_enforces_the_check_constraints():
     conn = migrate(main_db_with_data())
     checked = {(t, col) for t in ("urls", "download_observations", "sandbox_submissions", "urlhaus_submissions",
-                                  "llm_verdicts")
+                                  "llm_verdicts", "llm_prompts")
                for col in check_constraints(conn, t)}
     assert checked == {("urls", c) for c in ("classification", "reported", "evaluated", "status",
                                               "status_changed", "eval_later")} | {
         ("download_observations", "change_type"), ("sandbox_submissions", "status"), ("urlhaus_submissions", "status"),
-        ("llm_verdicts", "verdict"), ("llm_verdicts", "confidence_level")}
+        ("llm_verdicts", "verdict"), ("llm_verdicts", "confidence_level"), ("llm_prompts", "kind")}
 
     conn.execute("INSERT INTO download_observations (url, fetched_at, change_type) "
                  "VALUES ('http://evil.test/a.sh', '2025-03-01', 'content_changed')")
@@ -240,7 +240,7 @@ def test_migrate_sh_applies_only_a_new_migration_and_refreshes_the_backup(migrat
     assert run().returncode == 0
     (migrations_dir / "999_new.sql").write_text("CREATE TABLE new_feature (id INTEGER);\n", encoding="utf-8")
 
-    result = run()  # 001..016 already applied -> re-running them would fail (ALTER TABLE ADD COLUMN)
+    result = run()  # 001..017 already applied -> re-running them would fail (ALTER TABLE ADD COLUMN)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Applied 999_new.sql" in result.stdout
@@ -261,7 +261,7 @@ def test_migrate_sh_dry_run_blocks_a_failing_migration(migrate_sh):
 
     assert result.returncode != 0
     assert "Dry run failed: 998_broken.sql failed" in result.stdout
-    assert applied_migrations(db_path) == []  # not even the valid 001..016 touched the active DB
+    assert applied_migrations(db_path) == []  # not even the valid 001..017 touched the active DB
     with sqlite3.connect(str(db_path)) as conn:
         assert "content" not in {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
     assert not (db_path.parent / "backup" / "db_dryrun.sqlite").exists()

@@ -180,9 +180,12 @@ def _build_user_message(
     return USER_PROMPT.format(levels=", ".join(levels), tag=tag, data=llm_sanitize.wrap(text, tag))
 
 
-def build_prompt_messages(context: dict[str, Any]) -> list[dict[str, str]]:
-    """Whole prompt for `context`: system rules, the examples and the user message with the data."""
-    tag = llm_sanitize.new_tag()
+def build_prompt_messages(context: dict[str, Any], tag: str | None = None) -> list[dict[str, str]]:
+    """Whole prompt for `context`: system rules, the examples and the user message with the data.
+
+    `tag` is the data tag (llm_sanitize.new_tag), a new random one when not given.
+    """
+    tag = tag or llm_sanitize.new_tag()
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT.format(tag=tag, max_reasons=MAX_REASONS)},
     ]

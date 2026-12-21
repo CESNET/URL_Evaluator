@@ -1,9 +1,10 @@
 # Config template used by the test suite (tests/conftest.py: make_config).
-# db_path / content_dir are replaced with paths inside the test's tmp_path;
+# db_path / content_dir / llm_prompt_dir are replaced with paths inside the test's tmp_path;
 # all keys are dummy values, external services are mocked.
 
 db_path: "<set by make_config>"
 content_dir: "<set by make_config>"
+llm_prompt_dir: "<set by make_config>"
 
 scheduler:
   timezone: "UTC"

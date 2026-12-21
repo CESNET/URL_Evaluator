@@ -105,3 +105,11 @@ tr.llm-run-row[aria-expanded="true"] .llm-run-caret { transform: rotate(90deg); 
 /* URL list: AI suggestion filter (beta) */
 #list_all .filter-ai-beta select { border-color: var(--beta-line); }
 #list_all .filter-ai-beta select:focus { border-color: var(--beta); }
+
+/* AI tab: prompt sent to the model */
+.llm-prompt .llm-message { margin: 4px 0; }
+.llm-prompt .llm-message pre { margin-bottom: 8px; }
+.llm-prompt p { margin: 0 14px 12px; }
+.llm-role { margin: 0 14px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+.llm-role.system { color: var(--beta); }
+.llm-role.assistant { color: var(--c-harmless); }

@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(
 from common.config import Config
 from common.db import SQLiteWrapper
 from common.utils import is_valid, get_domain, split_url_lines, add_urls_bulk, mark_source_urls_malicious
+from common.llm import llm_prompt_store
 try:
     from common import content_store
 except Exception:
@@ -621,7 +622,8 @@ def _llm_run(row):
     keys = ("id", "verdict", "confidence", "reasons", "raw_response", "reasoning", "error",
             "context_levels", "model", "prompt_version", "tokens_in", "tokens_out",
             "reasoning_tokens", "latency_ms", "created_at", "content_id", "content_label",
-            "reasoning_effort", "temperature", "confidence_level")
+            "reasoning_effort", "temperature", "confidence_level", "template_id", "input_id",
+            "data_tag")
     run = dict(zip(keys, row))
     try:
         reasons = json.loads(run["reasons"]) if run["reasons"] else []
@@ -732,20 +734,24 @@ def detail():
         except Exception:
             class_history = []
 
-        # AI tab (beta): LLM suggestions, newest first; empty before migrations 015 and 016.
+        # AI tab (beta): LLM suggestions, newest first; empty before migrations 015 to 017.
         try:
             llm_runs = [_llm_run(r) for r in db.execute("""
                 SELECT v.id, v.verdict, v.confidence, v.reasons, v.raw_response, v.reasoning, v.error,
                        v.context_levels, v.model, v.prompt_version, v.tokens_in, v.tokens_out,
                        v.reasoning_tokens, v.latency_ms, v.created_at, v.content_id,
                        COALESCE(c.magika_description, c.mime_type), v.reasoning_effort,
-                       v.temperature, v.confidence_level
+                       v.temperature, v.confidence_level, v.template_id, v.input_id, v.data_tag
                 FROM llm_verdicts AS v LEFT JOIN content AS c ON c.id = v.content_id
                 WHERE v.url = ?
                 ORDER BY v.created_at DESC, v.id DESC
             """, (url,)).fetchall()]
         except Exception:
             llm_runs = []
+        prompt_dir = getattr(config, "llm_prompt_dir", None)
+        for run in llm_runs:
+            run["prompt"] = prompt_dir and llm_prompt_store.load_prompt(
+                db, prompt_dir, run["template_id"], run["input_id"], run["data_tag"])
         # The tab exists only for unclassified URLs or ones that already have an LLM run
         has_ai_tab = url_detail.classification == "unclassified" or bool(llm_runs)
         if tab == "ai" and not has_ai_tab:

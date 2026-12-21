@@ -6,6 +6,7 @@
 - every run sends all unclassified URLs to the LLM, one request per URL,
 - context levels: --levels, otherwise llm_context_levels of the config,
 - reasoning effort: --effort low / medium / high, otherwise the server default,
+- the exact prompt is stored deduplicated under llm_prompt_dir (shown in the AI tab),
 - each answer (or API error) is a new row in llm_verdicts; the classification is never changed,
 - the run stops at a persistent rate limit (HTTP 429).
 """
@@ -23,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.config import Config
 from common.db import SQLiteWrapper
-from common.llm import llm_client, llm_context, llm_prompt
+from common.llm import llm_client, llm_context, llm_prompt, llm_prompt_store, llm_sanitize
 
 logger = logging.getLogger("llm_classifier.py")
 
@@ -86,12 +87,26 @@ def classify(
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "reasoning_effort": effort,
         "temperature": _sent_temperature(config),
+        "template_id": None,
+        "input_id": None,
+        "data_tag": None,
     }
+    tag = llm_sanitize.new_tag()
+    messages = llm_prompt.build_prompt_messages(context, tag)
+    prompt_dir = getattr(config, "llm_prompt_dir", None)
+    if prompt_dir:
+        try:
+            row["template_id"], row["input_id"] = llm_prompt_store.save_prompt(
+                db, prompt_dir, messages, tag
+            )
+            row["data_tag"] = tag
+        except OSError as e:
+            logger.warning(f"Prompt of {url} not stored: {e}")
     response: llm_client.LLMResponse | None
     try:
         response = llm_client.chat(
             config,
-            llm_prompt.build_prompt_messages(context),
+            messages,
             schema=llm_prompt.VERDICT_SCHEMA,
             reasoning_effort=effort,
         )

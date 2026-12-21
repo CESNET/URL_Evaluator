@@ -246,11 +246,28 @@ CREATE TABLE llm_verdicts
     created_at       TEXT NOT NULL,                    -- ISO timestamp (UTC)
     reasoning_effort TEXT,                             -- low / medium / high, NULL = server default
     temperature      REAL,                             -- sampling temperature sent to the model
-    confidence_level TEXT CHECK (confidence_level IN ('low', 'medium', 'high'))  -- replaces confidence
+    confidence_level TEXT CHECK (confidence_level IN ('low', 'medium', 'high')),  -- replaces confidence
+    template_id      INTEGER REFERENCES llm_prompts(id) ON DELETE SET NULL,  -- system prompt + examples
+    input_id         INTEGER REFERENCES llm_prompts(id) ON DELETE SET NULL,  -- user message with the context
+    data_tag         TEXT                              -- random data tag of the run
 );
 
 CREATE INDEX idx_llm_verdicts_url        ON llm_verdicts(url);
 CREATE INDEX idx_llm_verdicts_created_at ON llm_verdicts(created_at);
+CREATE INDEX idx_llm_verdicts_template   ON llm_verdicts(template_id);
+CREATE INDEX idx_llm_verdicts_input      ON llm_verdicts(input_id);
+
+-- Deduplicated prompt files of LLM runs under llm_prompt_dir (aa/bb/<sha256>): 'template' =
+-- system prompt + few-shot examples, 'input' = user message with the context of the URL.
+-- The data tag of a run is replaced by a placeholder in the files (llm_verdicts.data_tag).
+CREATE TABLE llm_prompts
+(
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    sha256      TEXT NOT NULL UNIQUE,          -- of the stored file (also its name)
+    kind        TEXT NOT NULL CHECK (kind IN ('template', 'input')),
+    size        INTEGER,                       -- bytes
+    first_seen  TEXT NOT NULL                  -- ISO timestamp (UTC) of the first run using it
+);
 
 -- ============================================================================
 -- activity_scanner run progress

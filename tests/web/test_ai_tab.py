@@ -4,6 +4,9 @@ import json
 
 import pytest
 
+from common.llm import llm_sanitize
+from common.llm.llm_prompt import build_prompt_messages
+from common.llm.llm_prompt_store import save_prompt
 from tests.factories import _insert, insert_content, insert_url
 from tests.web.test_list_all import filter_form
 
@@ -243,3 +246,27 @@ def test_list_filter_is_marked_as_ai_beta(web_client, db):
 
     assert 'AI suggestion <span class="beta-tag">beta</span>' in page
     assert '<option  value="none">No suggestion yet</option>' in page
+
+
+def test_ai_tab_shows_the_stored_prompt(web_client, db, config):
+    insert_url(db, URL, classification="unclassified")
+    tag = llm_sanitize.new_tag()
+    messages = build_prompt_messages(
+        {"levels": ["L0"], "content_id": None, "url": "hxxp://x[.]test/"}, tag
+    )
+    template_id, input_id = save_prompt(db, config.llm_prompt_dir, messages, tag)
+    insert_verdict(db, template_id=template_id, input_id=input_id, data_tag=tag)
+
+    page = detail(web_client)
+
+    assert "Prompt sent to the model (6 messages)" in page
+    assert '<div class="llm-role system">1. system</div>' in page
+    assert "6. user &middot; context of this URL" in page
+    assert f"&lt;{tag}&gt;" in page and "hxxp://x[.]test/" in page
+
+
+def test_ai_tab_says_when_the_prompt_was_not_stored(web_client, db):
+    insert_url(db, URL, classification="unclassified")
+    insert_verdict(db)
+
+    assert "The prompt of this run was not stored" in detail(web_client)
