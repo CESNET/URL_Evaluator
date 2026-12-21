@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(
 from common.config import Config
 from common.db import SQLiteWrapper
 from common.utils import is_valid, get_domain, split_url_lines, add_urls_bulk, mark_source_urls_malicious
+from common.llm import llm_prompt_store
 try:
     from common import content_store
 except Exception:
@@ -304,6 +305,11 @@ def is_iso_date(value):
         return False
 
 
+# Values of the AI suggestion filter (AI beta): newest LLM verdict of the URL -> label
+AI_VERDICT_FILTERS = {"malicious": "Malicious", "harmless": "Harmless", "unknown": "Unknown",
+                      "error": "Error (no verdict)", "none": "No suggestion yet"}
+
+
 def parse_filters(filter_params):
     """
     WHERE and ORDER BY clauses of the URL list for `filter_params`, and their
@@ -419,6 +425,17 @@ def parse_filters(filter_params):
                 "WHERE d.url = urls.url AND c.file_category = ?)"
             )
             params.append(value)
+        # Filter on the newest LLM suggestion of the URL (AI beta, llm_verdicts):
+        # its verdict, "error" = the newest run has no verdict, "none" = no run yet.
+        if param == "ai_verdict" and value in AI_VERDICT_FILTERS:
+            if value == "none":
+                clauses.append("NOT EXISTS (SELECT 1 FROM llm_verdicts v WHERE v.url = urls.url)")
+            else:
+                clauses.append(
+                    "(SELECT IFNULL(v.verdict, 'error') FROM llm_verdicts v WHERE v.url = urls.url "
+                    "ORDER BY v.created_at DESC, v.id DESC LIMIT 1) = ?"
+                )
+                params.append(value)
     order_key = filter_params.get("order_key")
     order_key = order_key if order_key in SORT_COLUMNS else "last_seen"
     order = "ASC" if str(filter_params.get("order")).lower() == "asc" else "DESC"
@@ -495,6 +512,8 @@ def list_all():
 
             filter_params["content_type"] = flask.request.form.get('content_type', '').strip()
 
+            filter_params["ai_verdict"] = flask.request.form.get('ai_verdict', '').strip()
+
             # The panel has no "evaluated" field: drop the one a show tab set,
             # so it does not stay applied unseen
             filter_params.pop("evaluated", None)
@@ -547,7 +566,7 @@ def list_all():
 
     # Which filter keys (excluding sorting) count as "a filter is applied" for
     # the URL count summary shown in the GUI.
-    filter_keys = ("q", "url", "sha256", "note", "reason", "first_seen_from", "first_seen_to", "classification", "status", "src", "evaluated", "has_content", "sandbox", "content_type")
+    filter_keys = ("q", "url", "sha256", "note", "reason", "first_seen_from", "first_seen_to", "classification", "status", "src", "evaluated", "has_content", "sandbox", "content_type", "ai_verdict")
     filters_active = any(filter_params.get(k) for k in filter_keys)
     # "Cancel filtering" keeps the show tab, so offer it only when something
     # beyond the tab's own filter is applied
@@ -559,7 +578,7 @@ def list_all():
     # filter.
     filter_groups = (("q",), ("url",), ("sha256",), ("classification", "evaluated"), ("reason",), ("note",),
                      ("first_seen_from", "first_seen_to"), ("src",), ("status",), ("has_content",), ("content_type",),
-                     ("sandbox",))
+                     ("sandbox",), ("ai_verdict",))
     active_filter_count = sum(1 for group in filter_groups if any(filter_params.get(k) for k in group))
 
     with SQLiteWrapper(config.db_path) as db:
@@ -589,11 +608,30 @@ def list_all():
     flask.session["filter_params"] = filter_params
     flask.session["page"] = page
 
-    return render_template('list_all.html', user=user, is_anon=is_anonymous(user), url_list=url_list, order=order, key=order_key, show=show, adding=adding, add_results=add_results, page=page, page_count=page_count, filter_params=filter_params, sources=sources, reasons=reasons, selected_reasons=selected_reasons, record_count=record_count, total_count=total_count, filters_active=filters_active, can_cancel=can_cancel, active_filter_count=active_filter_count, filter_count=len(filter_groups), content_type_categories=CONTENT_TYPE_CATEGORIES)
+    return render_template('list_all.html', user=user, is_anon=is_anonymous(user), url_list=url_list, order=order, key=order_key, show=show, adding=adding, add_results=add_results, page=page, page_count=page_count, filter_params=filter_params, sources=sources, reasons=reasons, selected_reasons=selected_reasons, record_count=record_count, total_count=total_count, filters_active=filters_active, can_cancel=can_cancel, active_filter_count=active_filter_count, filter_count=len(filter_groups), content_type_categories=CONTENT_TYPE_CATEGORIES, ai_verdict_filters=AI_VERDICT_FILTERS)
 
 
-# Tabs of the URL detail page
-DETAIL_TABS = ("overview", "content", "sources", "sandbox", "class_history")
+# Tabs of the URL detail page ("ai" = LLM suggestions, beta)
+DETAIL_TABS = ("overview", "content", "sources", "sandbox", "class_history", "ai")
+# Context levels of the LLM suggestions (common/llm/llm_context.py) and their labels
+LLM_LEVELS = {"L0": "URL", "L1": "metadata", "L2": "sessions", "L3": "content", "L4": "VT / sandbox"}
+
+
+def _llm_run(row):
+    """One llm_verdicts row (see the query in detail()) as a dict for the AI tab."""
+    keys = ("id", "verdict", "confidence", "reasons", "raw_response", "reasoning", "error",
+            "context_levels", "model", "prompt_version", "tokens_in", "tokens_out",
+            "reasoning_tokens", "latency_ms", "created_at", "content_id", "content_label",
+            "reasoning_effort", "temperature", "confidence_level", "template_id", "input_id",
+            "data_tag")
+    run = dict(zip(keys, row))
+    try:
+        reasons = json.loads(run["reasons"]) if run["reasons"] else []
+    except ValueError:
+        reasons = []
+    run["reasons"] = [str(r) for r in reasons] if isinstance(reasons, list) else []
+    run["levels"] = (run["context_levels"] or "").split(",")
+    return run
 
 
 class URLDetail:
@@ -696,6 +734,29 @@ def detail():
         except Exception:
             class_history = []
 
+        # AI tab (beta): LLM suggestions, newest first; empty before migrations 015 to 017.
+        try:
+            llm_runs = [_llm_run(r) for r in db.execute("""
+                SELECT v.id, v.verdict, v.confidence, v.reasons, v.raw_response, v.reasoning, v.error,
+                       v.context_levels, v.model, v.prompt_version, v.tokens_in, v.tokens_out,
+                       v.reasoning_tokens, v.latency_ms, v.created_at, v.content_id,
+                       COALESCE(c.magika_description, c.mime_type), v.reasoning_effort,
+                       v.temperature, v.confidence_level, v.template_id, v.input_id, v.data_tag
+                FROM llm_verdicts AS v LEFT JOIN content AS c ON c.id = v.content_id
+                WHERE v.url = ?
+                ORDER BY v.created_at DESC, v.id DESC
+            """, (url,)).fetchall()]
+        except Exception:
+            llm_runs = []
+        prompt_dir = getattr(config, "llm_prompt_dir", None)
+        for run in llm_runs:
+            run["prompt"] = prompt_dir and llm_prompt_store.load_prompt(
+                db, prompt_dir, run["template_id"], run["input_id"], run["data_tag"])
+        # The tab exists only for unclassified URLs or ones that already have an LLM run
+        has_ai_tab = url_detail.classification == "unclassified" or bool(llm_runs)
+        if tab == "ai" and not has_ai_tab:
+            tab = "overview"
+
         # Privacy gate: public/unauthenticated viewers must not see the names
         # of analysts who edited classifications manually. System-script actors
         # (evaluator, session-ddos, ...) stay intact. We anonymise by replacing
@@ -791,6 +852,7 @@ def detail():
             "sources": len(observations),
             "sandbox": sum(1 for e in sandbox_entries if e["ha"] and e["ha"].get("tested")),
             "class_history": len(class_history),
+            "ai": len(llm_runs),
         }
 
     # count not active days
@@ -832,6 +894,7 @@ def detail():
         observations=observations, tab_counts=tab_counts,
         unrecorded_sightings=unrecorded_sightings, observations_since=observations_since,
         class_history=class_history,
+        llm_runs=llm_runs, has_ai_tab=has_ai_tab, llm_levels=LLM_LEVELS,
         derived_from=derived_from, derived_from_in_db=derived_from_in_db,
         content_versions=content_versions,
         content_range_start=content_range_start,

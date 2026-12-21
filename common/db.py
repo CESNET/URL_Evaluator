@@ -9,7 +9,7 @@ logging.basicConfig(level=logging.INFO, format=LOGFORMAT, datefmt=LOGDATEFORMAT)
 logger = logging.getLogger("db.py")
 
 class SQLiteWrapper:
-    def __init__(self, db_path):
+    def __init__(self, db_path: str) -> None:
         """
         Connect to the DB
         """

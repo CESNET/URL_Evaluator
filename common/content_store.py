@@ -55,7 +55,7 @@ def content_file_path(content_dir: str, sha256: str) -> str:
     return os.path.join(content_dir, sha256[:2], sha256[2:4], sha256)
 
 
-def write_content_file(content_dir, sha256, data):
+def write_content_file(content_dir: str, sha256: str, data: bytes) -> str:
     """
     Persist `data` to disk under its SHA-256 name (deduplicated).
 
@@ -106,7 +106,7 @@ def write_content_file(content_dir, sha256, data):
     return path
 
 
-def _remove_temp_file(tmp_path):
+def _remove_temp_file(tmp_path: Optional[str]) -> None:
     """Best-effort cleanup of a partial temp file left by a failed write."""
     try:
         if tmp_path and os.path.exists(tmp_path):
