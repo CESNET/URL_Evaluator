@@ -53,8 +53,9 @@ case "$MODE" in
 esac
 
 # 1. Pull kódu z aktuálnej vetvy (len fast-forward, pri rozchode vetiev skončí)
-git pull --ff-only
-echo "code was pulled"
+# TODO: dočasne vypnuté, kód sa na server dostáva ručne (fetch/switch/reset)
+# git pull --ff-only
+# echo "code was pulled"
 
 # 1b. Python závislosti: inštalovať len ak niečo z pip_requirements.txt chýba alebo nesedí verzia
 #     (systémový python3, ten istý používa mod_wsgi aj Supervisor služby)
