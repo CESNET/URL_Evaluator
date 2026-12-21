@@ -155,3 +155,13 @@ def test_exact_prompt_is_stored(db, config, http_mock):
     ).fetchone()
     stored = load_prompt(db, config.llm_prompt_dir, template_id, input_id, tag)
     assert stored == json.loads(call.calls[0].request.body)["messages"]
+
+
+def test_warns_when_prompts_are_not_stored(db, make_config, http_mock, caplog):
+    http_mock.add("POST", API, json=ANSWER)
+    insert_url(db, "http://evil.test/a", classification="unclassified")
+
+    llm_classifier.main(["--config", make_config(llm_prompt_dir=None)._test_path])
+
+    assert "llm_prompt_dir is not set" in caplog.text
+    assert db.execute("SELECT template_id FROM llm_verdicts").fetchone()[0] is None

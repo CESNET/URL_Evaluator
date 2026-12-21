@@ -183,6 +183,8 @@ def main(argv: list[str] | None = None) -> None:
         logger.fatal("LLM is not configured (llm_url / llm_key)")
         sys.exit(1)
     delay = getattr(config, "llm_request_delay", 1)
+    if not getattr(config, "llm_prompt_dir", None):
+        logger.warning("llm_prompt_dir is not set, the prompts of the runs are not stored")
 
     with SQLiteWrapper(config.db_path) as db:
         urls = [r[0] for r in db.execute(PENDING_URLS).fetchall()]
