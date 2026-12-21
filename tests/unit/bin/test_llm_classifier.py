@@ -33,19 +33,12 @@ def run(config):
     llm_classifier.main(["--config", config._test_path])
 
 
-def test_processes_unclassified_urls_once(db, config, http_mock):
+def test_processes_only_unclassified_urls(db, config, http_mock):
     http_mock.add("POST", API, json=ANSWER)
     insert_url(db, "http://evil.test/bins/x86", classification="unclassified")
-    insert_url(
-        db,
-        "http://vt.test/a",
-        classification="unclassified",
-        classification_reason="VT limit exceeded",
-    )
     insert_url(db, "http://bad.test/b", classification="malicious")
 
     run(config)
-    run(config)  # already processed -> nothing sent again
 
     assert verdicts(db) == [
         (
@@ -61,6 +54,16 @@ def test_processes_unclassified_urls_once(db, config, http_mock):
     assert len(http_mock.calls) == 1
 
 
+def test_every_run_adds_a_new_verdict(db, config, http_mock):
+    http_mock.add("POST", API, json=ANSWER)
+    insert_url(db, "http://evil.test/a", classification="unclassified")
+
+    run(config)
+    run(config)
+
+    assert [row[0] for row in verdicts(db)] == ["http://evil.test/a"] * 2
+
+
 def test_never_changes_the_classification(db, config, http_mock):
     http_mock.add("POST", API, json=ANSWER)
     insert_url(db, "http://evil.test/a", classification="unclassified")
@@ -72,11 +75,10 @@ def test_never_changes_the_classification(db, config, http_mock):
     assert db.execute("SELECT COUNT(*) FROM classification_history").fetchone()[0] == 1
 
 
-def test_api_error_is_stored_and_not_retried(db, config, http_mock):
+def test_api_error_is_stored(db, config, http_mock):
     http_mock.add("POST", API, status=500)
     insert_url(db, "http://evil.test/a", classification="unclassified")
 
-    run(config)
     run(config)
 
     assert verdicts(db) == [("http://evil.test/a", None, None, None, "HTTP 500", None, "beta-1")]
@@ -113,3 +115,29 @@ def test_levels_option_overrides_the_config(db, make_config, http_mock):
 def test_unknown_level_is_rejected(config):
     with pytest.raises(SystemExit):
         llm_classifier.main(["--config", config._test_path, "--levels", "L0,L9"])
+
+
+def test_effort_option_is_sent_to_the_api(db, config, http_mock):
+    call = http_mock.add("POST", API, json=ANSWER)
+    insert_url(db, "http://evil.test/a", classification="unclassified")
+
+    llm_classifier.main(["--config", config._test_path, "--effort", "high"])
+
+    assert json.loads(call.calls[0].request.body)["reasoning_effort"] == "high"
+    effort = db.execute("SELECT reasoning_effort FROM llm_verdicts").fetchone()[0]
+    assert effort == "high"
+
+
+def test_unknown_effort_is_rejected(config):
+    with pytest.raises(SystemExit):
+        llm_classifier.main(["--config", config._test_path, "--effort", "max"])
+
+
+def test_sent_temperature_is_stored(db, make_config, http_mock):
+    http_mock.add("POST", API, json=ANSWER)
+    insert_url(db, "http://evil.test/a", classification="unclassified")
+    config = make_config(llm_temperature=0.2, llm_extra_body={"temperature": 0.7})
+
+    llm_classifier.main(["--config", config._test_path])
+
+    assert db.execute("SELECT temperature FROM llm_verdicts").fetchone()[0] == 0.7

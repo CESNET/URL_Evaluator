@@ -79,23 +79,35 @@ def test_chat_returns_the_answer_and_its_usage(http_mock, config):
     ],
 )
 def test_response_format_follows_the_config(make_config, fmt, schema, expected):
-    body = llm_client.build_request(make_config(llm_response_format=fmt), MESSAGES, schema=schema)
+    body = llm_client._build_request(make_config(llm_response_format=fmt), MESSAGES, schema=schema)
 
     assert body.get("response_format") == expected
 
 
 def test_unknown_response_format_is_an_error(make_config):
     with pytest.raises(llm_client.LLMError, match="llm_response_format"):
-        llm_client.build_request(make_config(llm_response_format="xml"), MESSAGES)
+        llm_client._build_request(make_config(llm_response_format="xml"), MESSAGES)
 
 
 def test_extra_body_and_logprobs_are_sent(make_config):
     config = make_config(llm_extra_body={"chat_template_kwargs": {"enable_thinking": False}})
 
-    body = llm_client.build_request(config, MESSAGES, logprobs=True)
+    body = llm_client._build_request(config, MESSAGES, logprobs=True)
 
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
     assert body["logprobs"] is True and body["top_logprobs"] == 5
+
+
+def test_reasoning_effort_overrides_extra_body(make_config):
+    config = make_config(llm_extra_body={"reasoning_effort": "low"})
+
+    assert llm_client._build_request(config, MESSAGES)["reasoning_effort"] == "low"
+    body = llm_client._build_request(config, MESSAGES, reasoning_effort="high")
+    assert body["reasoning_effort"] == "high"
+
+
+def test_reasoning_effort_is_not_sent_by_default(config):
+    assert "reasoning_effort" not in llm_client._build_request(config, MESSAGES)
 
 
 def test_logprobs_of_the_answer_are_returned(http_mock, config):

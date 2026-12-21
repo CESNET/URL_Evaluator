@@ -78,13 +78,17 @@ def _response_format(config: Config, schema: dict[str, Any] | None) -> dict[str,
     return None
 
 
-def build_request(
+def _build_request(
     config: Config,
     messages: list[dict[str, str]],
     schema: dict[str, Any] | None = None,
     logprobs: bool = False,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
-    """Return the JSON body of the chat completions request."""
+    """Return the JSON body of the chat completions request.
+
+    `reasoning_effort` (low / medium / high) overrides the one in llm_extra_body.
+    """
     body: dict[str, Any] = {
         "model": config.llm_model,
         "messages": messages,
@@ -96,6 +100,8 @@ def build_request(
     if logprobs:
         body.update(logprobs=True, top_logprobs=5)
     body.update(getattr(config, "llm_extra_body", None) or {})
+    if reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
     return body
 
 
@@ -133,16 +139,20 @@ def chat(
     messages: list[dict[str, str]],
     schema: dict[str, Any] | None = None,
     logprobs: bool = False,
+    reasoning_effort: str | None = None,
 ) -> LLMResponse:
     """Send `messages` (list of {"role", "content"}) to the configured model.
 
-    `schema` is the JSON schema of the answer (used with llm_response_format: json_schema).
+    `schema` is the JSON schema of the answer (used with llm_response_format: json_schema),
+    `reasoning_effort` (low / medium / high) is sent when given, the server default otherwise.
     """
     if not is_enabled(config):
         raise LLMError("LLM is not configured (llm_url / llm_key)")
     url = config.llm_url.rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {config.llm_key}", "Content-Type": "application/json"}
-    body = build_request(config, messages, schema=schema, logprobs=logprobs)
+    body = _build_request(
+        config, messages, schema=schema, logprobs=logprobs, reasoning_effort=reasoning_effort
+    )
     timeout = getattr(config, "llm_timeout", DEFAULT_TIMEOUT)
 
     for attempt in range(MAX_RETRIES + 1):

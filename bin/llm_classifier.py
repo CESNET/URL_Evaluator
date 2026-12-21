@@ -3,11 +3,14 @@
 
 """LLM suggestions for unclassified URLs (beta, one-off run).
 
-Every unclassified URL (except those postponed by the VirusTotal limit) without
-a row in llm_verdicts is sent to the LLM once; the answer is stored in
-llm_verdicts only, the classification is never changed. An interrupted run
-continues with the URLs not processed yet.
+- every run sends all unclassified URLs to the LLM, one request per URL,
+- context levels: --levels, otherwise llm_context_levels of the config,
+- reasoning effort: --effort low / medium / high, otherwise the server default,
+- each answer (or API error) is a new row in llm_verdicts; the classification is never changed,
+- the run stops at a persistent rate limit (HTTP 429).
 """
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -24,19 +27,44 @@ from common.llm import llm_client, llm_context, llm_prompt
 
 logger = logging.getLogger("llm_classifier.py")
 
+LEVELS_HELP = """context levels (L0 is always sent):
+  L0  the URL itself (escaped and defanged)
+  L1  metadata: first / last seen, occurrences, status, sources, honeynets,
+      URLs it was found in and URLs found in its content
+  L2  honeypot sessions (attacker shell commands) mentioning the URL
+  L3  downloaded content: versions, HTTP status, Magika type, headers and
+      an excerpt of text content
+  L4  external services: VirusTotal stats, threat label, Hybrid Analysis verdict
+
+examples:
+  %(prog)s                                  levels from llm_context_levels of the config
+  %(prog)s --levels L0,L1,L2,L3,L4 -v       full context, verbose log
+  %(prog)s -c /path/to/config.yaml --levels L0,L2
+  %(prog)s --levels L0,L1,L2,L3,L4 --effort high
+"""
+
 PENDING_URLS = """
     SELECT url FROM urls
     WHERE classification = 'unclassified'
-      AND IFNULL(classification_reason, '') != 'VT limit exceeded'
 """
 
 
+def _sent_temperature(config: Config) -> float:
+    """Temperature in the request: llm_temperature, unless llm_extra_body overrides it."""
+    extra_body = getattr(config, "llm_extra_body", None) or {}
+    return float(extra_body.get("temperature", getattr(config, "llm_temperature", 0)))
+
+
 def classify(
-    db: SQLiteWrapper, config: Config, url: str, levels: list[str] | None = None
+    db: SQLiteWrapper,
+    config: Config,
+    url: str,
+    levels: list[str] | None = None,
+    effort: str | None = None,
 ) -> dict[str, object]:
     """Ask the LLM about `url` and return the llm_verdicts row (raises LLMRateLimitError).
 
-    `levels` overrides llm_context_levels of the config.
+    `levels` overrides llm_context_levels of the config, `effort` is the reasoning effort.
     """
     context = llm_context.build_context(db, config, url, levels)
     row: dict[str, object] = {
@@ -56,11 +84,16 @@ def classify(
         "reasoning_tokens": None,
         "latency_ms": None,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "reasoning_effort": effort,
+        "temperature": _sent_temperature(config),
     }
     response: llm_client.LLMResponse | None
     try:
         response = llm_client.chat(
-            config, llm_prompt.build_messages(context), schema=llm_prompt.VERDICT_SCHEMA
+            config,
+            llm_prompt.build_prompt_messages(context),
+            schema=llm_prompt.VERDICT_SCHEMA,
+            reasoning_effort=effort,
         )
     except llm_client.LLMRateLimitError:
         raise
@@ -78,7 +111,7 @@ def classify(
             latency_ms=response.latency_ms,
         )
     if row["error"] is None and response is not None:
-        answer = llm_prompt.parse_response(response.text)
+        answer = llm_prompt.parse_verdict_response(response.text)
         row.update(
             verdict=answer["verdict"],
             confidence=answer["confidence"],
@@ -99,19 +132,31 @@ def _parse_levels(value: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> None:
     """Process all pending URLs once."""
-    parser = argparse.ArgumentParser(description="LLM suggestions for unclassified URLs (beta).")
+    parser = argparse.ArgumentParser(
+        description="LLM suggestions for unclassified URLs (beta). The answers are stored in "
+        "llm_verdicts only, the classification is never changed.",
+        epilog=LEVELS_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--config",
         "-c",
         default="/etc/url_evaluator/config.yaml",
-        help="Path to evaluator config file",
+        help="path to evaluator config file (default: %(default)s)",
     )
     parser.add_argument(
         "--levels",
         type=_parse_levels,
-        help="Context levels to send, e.g. L0,L1,L2,L3,L4 (overrides llm_context_levels)",
+        metavar="L0,L1,...",
+        help="comma-separated context levels to send (overrides llm_context_levels of the "
+        "config; see below)",
     )
-    parser.add_argument("--verbose", "-v", action="store_true", help="Verbose mode")
+    parser.add_argument(
+        "--effort",
+        choices=("low", "medium", "high"),
+        help="reasoning effort of the model (default: not sent, the server default is used)",
+    )
+    parser.add_argument("--verbose", "-v", action="store_true", help="verbose (debug) log")
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
@@ -129,7 +174,7 @@ def main(argv: list[str] | None = None) -> None:
         logger.info(f"{len(urls)} URL(s) to process")
         for number, url in enumerate(urls, 1):
             try:
-                row = classify(db, config, url, args.levels)
+                row = classify(db, config, url, args.levels, args.effort)
             except llm_client.LLMRateLimitError as e:
                 logger.warning(f"Stopped: {e}; the rest is processed by the next run")
                 break

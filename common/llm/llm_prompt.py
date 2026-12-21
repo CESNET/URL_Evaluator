@@ -2,9 +2,11 @@
 
 """Prompt of the LLM suggestion and parsing of its answer.
 
-- build_messages: system rules, 2 examples (malicious, harmless), URL data in a random-tag element
-- parse_response: JSON, else label at the end of free text; unclear -> unknown, never malicious
-- verdict_probability: confidence from logprobs of the verdict token
+- build_prompt_messages: system rules, 2 examples (malicious, harmless), URL data in a
+  random-tag element
+- parse_verdict_response: JSON, else label at the end of free text; unclear -> unknown,
+  never malicious
+- compute_verdict_probability: confidence from logprobs of the verdict token
 """
 
 from __future__ import annotations
@@ -162,25 +164,31 @@ EXAMPLES: tuple[tuple[dict[str, Any], tuple[str, ...], dict[str, Any]], ...] = (
 )
 
 
-def _user_message(context: dict[str, Any], levels: list[str] | tuple[str, ...], tag: str) -> str:
+def _build_user_message(
+    context: dict[str, Any], levels: list[str] | tuple[str, ...], tag: str
+) -> str:
+    """User message: instruction and the context as JSON inside the data tag."""
     data = {k: v for k, v in context.items() if k not in ("levels", "content_id")}
     text = json.dumps(data, ensure_ascii=False, indent=1)
     return USER_PROMPT.format(levels=", ".join(levels), tag=tag, data=llm_sanitize.wrap(text, tag))
 
 
-def build_messages(context: dict[str, Any]) -> list[dict[str, str]]:
-    """Chat messages for `context` (from llm_context.build_context); data only in user messages."""
+def build_prompt_messages(context: dict[str, Any]) -> list[dict[str, str]]:
+    """Whole prompt for `context`: system rules, the examples and the user message with the data."""
     tag = llm_sanitize.new_tag()
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT.format(tag=tag, max_reasons=MAX_REASONS)},
     ]
     for example_context, example_levels, example_answer in EXAMPLES:
         messages += [
-            {"role": "user", "content": _user_message(example_context, example_levels, tag)},
+            {"role": "user", "content": _build_user_message(example_context, example_levels, tag)},
             {"role": "assistant", "content": json.dumps(example_answer)},
         ]
     messages.append(
-        {"role": "user", "content": _user_message(context, context.get("levels") or ["L0"], tag)}
+        {
+            "role": "user",
+            "content": _build_user_message(context, context.get("levels") or ["L0"], tag),
+        }
     )
     return messages
 
@@ -193,8 +201,8 @@ _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.I
 _LABEL_RE = re.compile(r"\b(malicious|harmless|benign|unknown)\b", re.IGNORECASE)
 
 
-def _json_object(text: str) -> dict[str, Any] | None:
-    """The JSON object of the answer: whole text, a code block, or the outermost braces."""
+def _extract_json_object(text: str) -> dict[str, Any] | None:
+    """Find the JSON object in the answer: whole text, a code block, or the outermost braces."""
     candidates = [text]
     candidates += _FENCED_JSON_RE.findall(text)
     if "{" in text and "}" in text:
@@ -209,14 +217,16 @@ def _json_object(text: str) -> dict[str, Any] | None:
     return None
 
 
-def _confidence(value: object) -> float | None:
+def _parse_confidence(value: object) -> float | None:
+    """Confidence as a number 0..1, None when missing or out of range."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     number = float(value)
     return number if 0 <= number <= 1 else None
 
 
-def _reasons(value: object) -> list[str]:
+def _sanitize_reasons(value: object) -> list[str]:
+    """Reasons as cleaned, defanged strings, at most MAX_REASONS of them."""
     items = value if isinstance(value, list) else [value] if isinstance(value, str) else []
     reasons = [
         llm_sanitize.sanitize_output(item, MAX_REASON_CHARS)
@@ -226,13 +236,13 @@ def _reasons(value: object) -> list[str]:
     return [reason for reason in reasons if reason][:MAX_REASONS]
 
 
-def parse_response(text: str) -> dict[str, Any]:
+def parse_verdict_response(text: str) -> dict[str, Any]:
     """Return {"verdict", "confidence", "reasons", "parse_error"} read from the answer `text`.
 
     `parse_error` is None when the answer was valid JSON with a known verdict.
     """
     answer = llm_sanitize.strip_reasoning(text).strip()
-    data = _json_object(answer)
+    data = _extract_json_object(answer)
     if data is not None:
         verdict = str(data.get("verdict", "")).strip().lower()
         if verdict == "benign":
@@ -244,8 +254,8 @@ def parse_response(text: str) -> dict[str, Any]:
         )
         return {
             "verdict": verdict if verdict in VERDICTS else "unknown",
-            "confidence": _confidence(data.get("confidence")),
-            "reasons": _reasons(data.get("reasons")),
+            "confidence": _parse_confidence(data.get("confidence")),
+            "reasons": _sanitize_reasons(data.get("reasons")),
             "parse_error": error,
         }
     # Free text: a single label at the end of the answer
@@ -255,12 +265,12 @@ def parse_response(text: str) -> dict[str, Any]:
     return {
         "verdict": verdict,
         "confidence": None,
-        "reasons": _reasons(answer) if answer else [],
+        "reasons": _sanitize_reasons(answer) if answer else [],
         "parse_error": "answer is not JSON" + ("" if verdict != "unknown" else ", no single label"),
     }
 
 
-def verdict_probability(logprobs: list[Any] | None, verdict: str) -> float | None:
+def compute_verdict_probability(logprobs: list[Any] | None, verdict: str) -> float | None:
     """Probability of the first token of the verdict value, from the answer logprobs.
 
     The logprobs may also cover reasoning tokens, so the value after the last

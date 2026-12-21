@@ -138,7 +138,7 @@ llm_key: "!!! CHANGE THIS !!!"
 llm_model: "gpt-oss-120b" # full model name, not an alias (aliases are re-pointed by the provider)
 llm_timeout: 120 # seconds per request
 llm_temperature: 0
-llm_max_tokens: 2000 # includes the reasoning tokens of reasoning models
+llm_max_tokens: 10000 # includes the reasoning tokens of reasoning models
 llm_response_format: "json_schema" # json_schema / json_object / none
 llm_extra_body: {} # extra request fields, e.g. {chat_template_kwargs: {enable_thinking: false}}
 llm_context_levels: [L0] # e.g. [L0, L1, L2, L3, L4]; L0 URL, L1 metadata, L2 sessions, L3 content, L4 VT / sandbox facts

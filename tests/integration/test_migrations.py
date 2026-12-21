@@ -240,7 +240,7 @@ def test_migrate_sh_applies_only_a_new_migration_and_refreshes_the_backup(migrat
     assert run().returncode == 0
     (migrations_dir / "999_new.sql").write_text("CREATE TABLE new_feature (id INTEGER);\n", encoding="utf-8")
 
-    result = run()  # 001..015 already applied -> re-running them would fail (ALTER TABLE ADD COLUMN)
+    result = run()  # 001..016 already applied -> re-running them would fail (ALTER TABLE ADD COLUMN)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Applied 999_new.sql" in result.stdout
@@ -261,7 +261,7 @@ def test_migrate_sh_dry_run_blocks_a_failing_migration(migrate_sh):
 
     assert result.returncode != 0
     assert "Dry run failed: 998_broken.sql failed" in result.stdout
-    assert applied_migrations(db_path) == []  # not even the valid 001..015 touched the active DB
+    assert applied_migrations(db_path) == []  # not even the valid 001..016 touched the active DB
     with sqlite3.connect(str(db_path)) as conn:
         assert "content" not in {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
     assert not (db_path.parent / "backup" / "db_dryrun.sqlite").exists()

@@ -1,23 +1,9 @@
 # Author: Lukáš Šimoník, xsimonl00@stud.fit.vutbr.cz
 
-"""Context about a URL for the LLM suggestion (bin/llm_classifier.py, beta).
+"""Context about a URL for the LLM suggestion, split into levels (all strings sanitized).
 
-``build_context(db, config, url, levels)`` collects what the evaluator already
-knows about the URL, split into levels that can be switched on and off (to
-compare how much each of them helps):
-
-* ``L0`` - the URL itself (always included),
-* ``L1`` - metadata: first / last seen, occurrences, activity, sources,
-  honeynets, URLs it was found in / that were found in its content,
-* ``L2`` - honeypot sessions (attacker shell commands) mentioning the URL,
-* ``L3`` - downloaded content: versions, HTTP status, Magika type and an
-  excerpt of text content,
-* ``L4`` - facts from external services: VirusTotal stats, Hybrid Analysis
-  verdict (as facts only, the model is never asked about reputation).
-
-Every string that comes from attackers or from the database passes through
-``common.llm.llm_sanitize`` before it enters the context; the result contains
-only plain, defanged text, numbers and lists (JSON serialisable).
+- L0: URL (always), L1: metadata, L2: honeypot sessions,
+- L3: downloaded content, L4: VirusTotal / Hybrid Analysis facts.
 """
 
 from __future__ import annotations
@@ -45,14 +31,15 @@ TEXT_CATEGORIES = ("script", "html", "text", "source_code", "json")
 HEADERS = ("Content-Type", "Content-Disposition", "Server")
 
 
-def _label(value: object) -> str | None:
+def _sanitize_short_value(value: object) -> str | None:
     """Short database value as defanged plain text (None stays None)."""
     if value is None:
         return None
     return llm_sanitize.defang(llm_sanitize.clean_text(value, MAX_LABEL_CHARS))
 
 
-def _json(raw: object) -> dict[str, Any] | None:
+def _parse_json_dict(raw: object) -> dict[str, Any] | None:
+    """JSON object stored in the database as a dict (None when empty, invalid or not a dict)."""
     if not raw:
         return None
     try:
@@ -62,7 +49,8 @@ def _json(raw: object) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _metadata(db: SQLiteWrapper, url: str, row: tuple[Any, ...]) -> dict[str, Any]:
+def _build_metadata_section(db: SQLiteWrapper, url: str, row: tuple[Any, ...]) -> dict[str, Any]:
+    """L1: first / last seen, occurrences, status, sources, honeynets and related URLs."""
     first_seen, last_seen, occurrences, status, last_active = row
     sources = [
         r[0]
@@ -92,13 +80,13 @@ def _metadata(db: SQLiteWrapper, url: str, row: tuple[Any, ...]) -> dict[str, An
         "SELECT url FROM discovered_urls WHERE src_url = ? ORDER BY url", (url,)
     ).fetchall()
     return {
-        "first_seen": _label(first_seen),
-        "last_seen": _label(last_seen),
+        "first_seen": _sanitize_short_value(first_seen),
+        "last_seen": _sanitize_short_value(last_seen),
         "occurrences": occurrences,
-        "status": _label(status),
-        "last_active": _label(last_active),
-        "sources": [_label(s) for s in sources],
-        "honeynets": [_label(h) for h in honeynets],
+        "status": _sanitize_short_value(status),
+        "last_active": _sanitize_short_value(last_active),
+        "sources": [_sanitize_short_value(s) for s in sources],
+        "honeynets": [_sanitize_short_value(h) for h in honeynets],
         "observations": observations,
         "found_in_content_of": [llm_sanitize.escape_url(u) for u in found_in],
         "urls_found_in_its_content": len(found),
@@ -108,8 +96,8 @@ def _metadata(db: SQLiteWrapper, url: str, row: tuple[Any, ...]) -> dict[str, An
     }
 
 
-def _sessions(db: SQLiteWrapper, url: str, max_chars: int) -> dict[str, Any]:
-    """Defanged, deduplicated sessions, all together at most `max_chars` long."""
+def _build_sessions_section(db: SQLiteWrapper, url: str, max_chars: int) -> dict[str, Any]:
+    """L2: defanged, deduplicated honeypot sessions, all together at most `max_chars` long."""
     rows = db.execute(
         "SELECT s.session FROM url_session AS us JOIN sessions AS s ON s.session_hash = us.session "
         "WHERE us.url = ? ORDER BY us.id",
@@ -132,10 +120,10 @@ def _sessions(db: SQLiteWrapper, url: str, max_chars: int) -> dict[str, Any]:
     return {"count": len(seen), "omitted": omitted, "sessions": texts}
 
 
-def _read_excerpt(
+def _read_content_excerpt(
     version: dict[str, Any], config: Config, max_chars: int
 ) -> tuple[str | None, str | None]:
-    """Return (excerpt, note) of the stored content of `version`."""
+    """Read the stored content of `version` and return (excerpt, note why there is none)."""
     path = version.get("file_path")
     if not path and version.get("sha256"):
         path = content_store.content_file_path(config.content_dir, version["sha256"])
@@ -149,10 +137,10 @@ def _read_excerpt(
     return excerpt, None if excerpt is not None else "content is not readable text"
 
 
-def _content(
+def _build_content_section(
     db: SQLiteWrapper, config: Config, url: str, max_chars: int
 ) -> tuple[dict[str, Any], int | None]:
-    """L3 section and the id of the latest stored content (None when nothing was downloaded)."""
+    """L3: download history and the latest content; also returns its id (None if not stored)."""
     versions = content_store.get_content_versions(db, url)
     if not versions:
         return {"downloaded": False}, None
@@ -164,8 +152,8 @@ def _content(
         "content_changed": sum(1 for v in versions if v["changed"]),
         "last_fetch": {
             "status_code": last["status_code"],
-            "failure": _label(last["failure"]),
-            "fetched_at": _label(last["last_fetched"]),
+            "failure": _sanitize_short_value(last["failure"]),
+            "fetched_at": _sanitize_short_value(last["last_fetched"]),
         },
     }
     if not stored:
@@ -175,28 +163,31 @@ def _content(
     headers = latest["response_headers"] or {}
     section["latest_content"] = {
         "size": latest["file_size"],
-        "mime_type": _label(latest["mime_type"]),
-        "category": _label(content_type.get("category")),
-        "type": _label(content_type.get("label")),
-        "description": _label(content_type.get("description")),
+        "mime_type": _sanitize_short_value(latest["mime_type"]),
+        "category": _sanitize_short_value(content_type.get("category")),
+        "type": _sanitize_short_value(content_type.get("label")),
+        "description": _sanitize_short_value(content_type.get("description")),
         "status_code": latest["status_code"],
-        "served_from_ip": _label(latest["source_ip"]),
-        "headers": {name: _label(headers[name]) for name in HEADERS if headers.get(name)},
+        "served_from_ip": _sanitize_short_value(latest["source_ip"]),
+        "headers": {
+            name: _sanitize_short_value(headers[name]) for name in HEADERS if headers.get(name)
+        },
     }
     if content_type.get("category") in TEXT_CATEGORIES:
-        excerpt, note = _read_excerpt(latest, config, max_chars)
+        excerpt, note = _read_content_excerpt(latest, config, max_chars)
         section["latest_content"]["excerpt"] = excerpt
         if note:
             section["latest_content"]["excerpt_note"] = note
     return section, latest["content_id"]
 
 
-def _external(
+def _build_external_section(
     db: SQLiteWrapper, content_id: int | None, url_vt_stats: object, url_threat_label: object
 ) -> dict[str, Any]:
+    """L4: VirusTotal stats and threat labels of the URL and its content, Hybrid Analysis."""
     section: dict[str, Any] = {
-        "virustotal_url": _json(url_vt_stats),
-        "threat_label": _label(url_threat_label),
+        "virustotal_url": _parse_json_dict(url_vt_stats),
+        "threat_label": _sanitize_short_value(url_threat_label),
     }
     if content_id is None:
         return section
@@ -206,17 +197,18 @@ def _external(
     if row is None:
         return section
     vt_stats, threat_label, sandbox_info = row
-    section["virustotal_content"] = _json(vt_stats)
-    section["content_threat_label"] = _label(threat_label)
+    section["virustotal_content"] = _parse_json_dict(vt_stats)
+    section["content_threat_label"] = _sanitize_short_value(threat_label)
     lookup = hybrid_analysis.get_lookup(sandbox_info)
     if isinstance(lookup, dict) and lookup.get("http_status") is not None:
         overview = lookup.get("overview") or {}
+        tags = overview.get("tags") or []
         section["hybrid_analysis"] = {
             "analysed": bool(lookup.get("tested")),
-            "verdict": _label(overview.get("verdict")),
+            "verdict": _sanitize_short_value(overview.get("verdict")),
             "threat_score": overview.get("threat_score"),
-            "family": _label(overview.get("vx_family")),
-            "tags": [_label(t) for t in (overview.get("tags") or [])][:MAX_RELATED_URLS],
+            "family": _sanitize_short_value(overview.get("vx_family")),
+            "tags": [_sanitize_short_value(t) for t in tags[:MAX_RELATED_URLS]],
         }
     return section
 
@@ -250,22 +242,22 @@ def build_context(
 
     # L1: metadata (first / last seen, sources, honeynets, related URLs)
     if "L1" in selected:
-        context["metadata"] = _metadata(db, url, row[:5])
+        context["metadata"] = _build_metadata_section(db, url, row[:5])
 
     # L2: honeypot sessions
     if "L2" in selected:
         max_chars = getattr(config, "llm_max_session_chars", DEFAULT_MAX_SESSION_CHARS)
-        context["sessions"] = _sessions(db, url, max_chars)
+        context["sessions"] = _build_sessions_section(db, url, max_chars)
 
     # L3: downloaded content; its id is needed by L4 as well (VT / sandbox results of the content)
     if "L3" in selected or "L4" in selected:
         max_chars = getattr(config, "llm_max_content_chars", DEFAULT_MAX_CONTENT_CHARS)
-        content_section, context["content_id"] = _content(db, config, url, max_chars)
+        content_section, context["content_id"] = _build_content_section(db, config, url, max_chars)
         if "L3" in selected:
             context["content"] = content_section
 
     # L4: results of external services
     if "L4" in selected:
-        context["external"] = _external(db, context["content_id"], row[5], row[6])
+        context["external"] = _build_external_section(db, context["content_id"], row[5], row[6])
 
     return context

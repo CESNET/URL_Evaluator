@@ -243,7 +243,9 @@ CREATE TABLE llm_verdicts
     tokens_out       INTEGER,
     reasoning_tokens INTEGER,
     latency_ms       INTEGER,
-    created_at       TEXT NOT NULL                     -- ISO timestamp (UTC)
+    created_at       TEXT NOT NULL,                    -- ISO timestamp (UTC)
+    reasoning_effort TEXT,                             -- low / medium / high, NULL = server default
+    temperature      REAL                              -- sampling temperature sent to the model
 );
 
 CREATE INDEX idx_llm_verdicts_url        ON llm_verdicts(url);

@@ -58,6 +58,34 @@ def test_ai_tab_shows_the_latest_suggestion(web_client, db):
     assert "Older runs" not in page
 
 
+@pytest.mark.parametrize(
+    "effort, expected",
+    [
+        ("high", '<span class="mono">high</span>'),
+        (None, '<span class="derived-none">server default</span>'),
+    ],
+)
+def test_ai_tab_shows_the_reasoning_effort(web_client, db, effort, expected):
+    insert_url(db, URL, classification="unclassified")
+    insert_verdict(db, reasoning_effort=effort)
+
+    assert f"<tr><td>Reasoning effort</td><td>{expected}</td></tr>" in detail(web_client)
+
+
+@pytest.mark.parametrize(
+    "temperature, expected",
+    [
+        (0.0, '<span class="mono">0.0</span>'),
+        (None, '<span class="derived-none">&mdash;</span>'),
+    ],
+)
+def test_ai_tab_shows_the_temperature(web_client, db, temperature, expected):
+    insert_url(db, URL, classification="unclassified")
+    insert_verdict(db, temperature=temperature)
+
+    assert f"<tr><td>Temperature</td><td>{expected}</td></tr>" in detail(web_client)
+
+
 def test_older_runs_and_errors(web_client, db):
     insert_url(db, URL, classification="unclassified")
     insert_verdict(

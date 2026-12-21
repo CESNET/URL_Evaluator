@@ -683,6 +683,8 @@
                     <div>
                         <table class="llm-meta"><tbody>
                             <tr><td>Model</td><td><span class="mono">{{ v.model or '' }}</span></td></tr>
+                            <tr><td>Reasoning effort</td><td>{% if v.reasoning_effort %}<span class="mono">{{ v.reasoning_effort }}</span>{% else %}<span class="derived-none">server default</span>{% endif %}</td></tr>
+                            <tr><td>Temperature</td><td>{% if v.temperature is none %}<span class="derived-none">&mdash;</span>{% else %}<span class="mono">{{ v.temperature }}</span>{% endif %}</td></tr>
                             <tr><td>Prompt version</td><td><span class="mono">{{ v.prompt_version or '' }}</span></td></tr>
                             <tr><td>Context levels</td><td>{% for key, label in llm_levels.items() %}<span class="lvl {% if key in v.levels %}on{% endif %}" title="{% if key in v.levels %}sent to the model{% else %}not sent{% endif %}"><b>{{ key }}</b> {{ label }}</span>{% endfor %}</td></tr>
                             <tr><td>Content version</td><td>{% if v.content_id %}content #{{ v.content_id }}{% if v.content_label %} &middot; {{ v.content_label }}{% endif %}{% else %}<span class="derived-none">not sent</span>{% endif %}</td></tr>

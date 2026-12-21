@@ -620,7 +620,8 @@ def _llm_run(row):
     """One llm_verdicts row (see the query in detail()) as a dict for the AI tab."""
     keys = ("id", "verdict", "confidence", "reasons", "raw_response", "reasoning", "error",
             "context_levels", "model", "prompt_version", "tokens_in", "tokens_out",
-            "reasoning_tokens", "latency_ms", "created_at", "content_id", "content_label")
+            "reasoning_tokens", "latency_ms", "created_at", "content_id", "content_label",
+            "reasoning_effort", "temperature")
     run = dict(zip(keys, row))
     try:
         reasons = json.loads(run["reasons"]) if run["reasons"] else []
@@ -731,13 +732,14 @@ def detail():
         except Exception:
             class_history = []
 
-        # AI tab (beta): LLM suggestions, newest first; empty before migration 015.
+        # AI tab (beta): LLM suggestions, newest first; empty before migrations 015 and 016.
         try:
             llm_runs = [_llm_run(r) for r in db.execute("""
                 SELECT v.id, v.verdict, v.confidence, v.reasons, v.raw_response, v.reasoning, v.error,
                        v.context_levels, v.model, v.prompt_version, v.tokens_in, v.tokens_out,
                        v.reasoning_tokens, v.latency_ms, v.created_at, v.content_id,
-                       COALESCE(c.magika_description, c.mime_type)
+                       COALESCE(c.magika_description, c.mime_type), v.reasoning_effort,
+                       v.temperature
                 FROM llm_verdicts AS v LEFT JOIN content AS c ON c.id = v.content_id
                 WHERE v.url = ?
                 ORDER BY v.created_at DESC, v.id DESC
