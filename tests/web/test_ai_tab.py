@@ -241,6 +241,31 @@ def test_list_filter_by_newest_ai_suggestion(web_client, db, ai_verdict, expecte
     assert {url for url in urls if f'title="{url}"' in page} == expected
 
 
+@pytest.mark.parametrize(
+    "ai_confidence, expected",
+    [
+        ("high", {"http://a.test/new-high"}),  # its older low run does not count
+        ("medium", {"http://b.test/medium"}),
+        ("low", set()),
+        ("bogus", {"http://a.test/new-high", "http://b.test/medium", "http://c.test/numeric"}),
+    ],
+)
+def test_list_filter_by_newest_ai_confidence(web_client, db, ai_confidence, expected):
+    urls = ["http://a.test/new-high", "http://b.test/medium", "http://c.test/numeric"]
+    for url in urls:
+        insert_url(db, url, classification="unclassified")
+    insert_verdict(db, urls[0], confidence_level="low", created_at="2026-12-08T10:00:00+00:00")
+    insert_verdict(db, urls[0], confidence_level="high", created_at="2026-12-09T10:00:00+00:00")
+    insert_verdict(db, urls[1], confidence_level="medium")
+    # older run with a numeric confidence only
+    insert_verdict(db, urls[2], confidence_level=None, confidence=0.3)
+
+    form = filter_form(ai_confidence=ai_confidence)
+    page = web_client.post("/", data=form).get_data(as_text=True)
+
+    assert {url for url in urls if f'title="{url}"' in page} == expected
+
+
 def test_list_filter_is_marked_as_ai_beta(web_client, db):
     page = web_client.get("/").get_data(as_text=True)
 

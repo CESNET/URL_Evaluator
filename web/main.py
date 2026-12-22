@@ -308,6 +308,8 @@ def is_iso_date(value):
 # Values of the AI suggestion filter (AI beta): newest LLM verdict of the URL -> label
 AI_VERDICT_FILTERS = {"malicious": "Malicious", "harmless": "Harmless", "unknown": "Unknown",
                       "error": "Error (no verdict)", "none": "No suggestion yet"}
+# Values of the AI confidence filter: confidence_level of the newest LLM run -> label
+AI_CONFIDENCE_FILTERS = {"high": "High", "medium": "Medium", "low": "Low"}
 
 
 def parse_filters(filter_params):
@@ -436,6 +438,12 @@ def parse_filters(filter_params):
                     "ORDER BY v.created_at DESC, v.id DESC LIMIT 1) = ?"
                 )
                 params.append(value)
+        if param == "ai_confidence" and value in AI_CONFIDENCE_FILTERS:
+            clauses.append(
+                "(SELECT v.confidence_level FROM llm_verdicts v WHERE v.url = urls.url "
+                "ORDER BY v.created_at DESC, v.id DESC LIMIT 1) = ?"
+            )
+            params.append(value)
     order_key = filter_params.get("order_key")
     order_key = order_key if order_key in SORT_COLUMNS else "last_seen"
     order = "ASC" if str(filter_params.get("order")).lower() == "asc" else "DESC"
@@ -513,6 +521,7 @@ def list_all():
             filter_params["content_type"] = flask.request.form.get('content_type', '').strip()
 
             filter_params["ai_verdict"] = flask.request.form.get('ai_verdict', '').strip()
+            filter_params["ai_confidence"] = flask.request.form.get('ai_confidence', '').strip()
 
             # The panel has no "evaluated" field: drop the one a show tab set,
             # so it does not stay applied unseen
@@ -566,7 +575,7 @@ def list_all():
 
     # Which filter keys (excluding sorting) count as "a filter is applied" for
     # the URL count summary shown in the GUI.
-    filter_keys = ("q", "url", "sha256", "note", "reason", "first_seen_from", "first_seen_to", "classification", "status", "src", "evaluated", "has_content", "sandbox", "content_type", "ai_verdict")
+    filter_keys = ("q", "url", "sha256", "note", "reason", "first_seen_from", "first_seen_to", "classification", "status", "src", "evaluated", "has_content", "sandbox", "content_type", "ai_verdict", "ai_confidence")
     filters_active = any(filter_params.get(k) for k in filter_keys)
     # "Cancel filtering" keeps the show tab, so offer it only when something
     # beyond the tab's own filter is applied
@@ -578,7 +587,7 @@ def list_all():
     # filter.
     filter_groups = (("q",), ("url",), ("sha256",), ("classification", "evaluated"), ("reason",), ("note",),
                      ("first_seen_from", "first_seen_to"), ("src",), ("status",), ("has_content",), ("content_type",),
-                     ("sandbox",), ("ai_verdict",))
+                     ("sandbox",), ("ai_verdict",), ("ai_confidence",))
     active_filter_count = sum(1 for group in filter_groups if any(filter_params.get(k) for k in group))
 
     with SQLiteWrapper(config.db_path) as db:
@@ -608,7 +617,7 @@ def list_all():
     flask.session["filter_params"] = filter_params
     flask.session["page"] = page
 
-    return render_template('list_all.html', user=user, is_anon=is_anonymous(user), url_list=url_list, order=order, key=order_key, show=show, adding=adding, add_results=add_results, page=page, page_count=page_count, filter_params=filter_params, sources=sources, reasons=reasons, selected_reasons=selected_reasons, record_count=record_count, total_count=total_count, filters_active=filters_active, can_cancel=can_cancel, active_filter_count=active_filter_count, filter_count=len(filter_groups), content_type_categories=CONTENT_TYPE_CATEGORIES, ai_verdict_filters=AI_VERDICT_FILTERS)
+    return render_template('list_all.html', user=user, is_anon=is_anonymous(user), url_list=url_list, order=order, key=order_key, show=show, adding=adding, add_results=add_results, page=page, page_count=page_count, filter_params=filter_params, sources=sources, reasons=reasons, selected_reasons=selected_reasons, record_count=record_count, total_count=total_count, filters_active=filters_active, can_cancel=can_cancel, active_filter_count=active_filter_count, filter_count=len(filter_groups), content_type_categories=CONTENT_TYPE_CATEGORIES, ai_verdict_filters=AI_VERDICT_FILTERS, ai_confidence_filters=AI_CONFIDENCE_FILTERS)
 
 
 # Tabs of the URL detail page ("ai" = LLM suggestions, beta)

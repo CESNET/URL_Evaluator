@@ -180,6 +180,17 @@
             {% endfor %}
           </select>
         </div>
+
+        <div class="filter-ai-beta">
+          <label class="filter-label" for="filter-ai-confidence"
+                 title="Confidence of the newest suggestion of the language model (AI beta, older runs with a numeric confidence are not matched)">AI confidence <span class="beta-tag">beta</span></label>
+          <select name="ai_confidence" id="filter-ai-confidence">
+            <option selected value="">---select---</option>
+            {% for value, label in ai_confidence_filters.items() %}
+            <option {% if filter_params["ai_confidence"] == value %} selected {% endif %} value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
       </div>
 
       <button class="btn-style filter-submit" type="submit">Search</button>
