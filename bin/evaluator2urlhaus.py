@@ -122,7 +122,7 @@ def build_tags(candidate, extra_tags=()):
     tags = []
     if (label := candidate["magika_label"]) and label != "unknown":
         tags.append(MAGIKA_TAGS.get(label, label))
-    if threat := candidate["content_threat_label"] or candidate["url_threat_label"]:
+    if threat := candidate.get("content_threat_label") or candidate["url_threat_label"]:
         tags.extend(threat.split(".", 1)[-1].split("/"))
     if candidate["classification"] == "miner":
         tags.append("CoinMiner")
