@@ -1,10 +1,11 @@
-"""bin/evaluator2urlhaus.py, bin/evaluator2misp.py and bin/evaluator2misp_bysource.py (MISP client mocked)."""
+"""bin/evaluator2urlhaus.py, bin/evaluator2malwarebazaar.py, bin/evaluator2misp.py and bin/evaluator2misp_bysource.py (MISP client mocked)."""
 
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import responses
 from freezegun import freeze_time
 from pymisp import MISPEvent, MISPObject
 
@@ -204,6 +205,146 @@ def test_urlhaus_build_tags(evaluator2urlhaus_mod, candidate, extra, expected):
 ])
 def test_urlhaus_is_public(evaluator2urlhaus_mod, url, source_ip, expected):
     assert evaluator2urlhaus_mod.is_public(url, source_ip) is expected
+
+
+# --- evaluator2malwarebazaar ---
+
+MB_THREAT = "trojan.mirai/gafgyt"
+
+
+def mb_sample(db, content_dir, url="http://new.test/x86", data=None, reason="VT file check", content=None,
+              **url_fields):
+    """Malicious URL (classified by its content) whose latest download returned an ELF stored in `content_dir`."""
+    data = data or url.encode()
+    insert_url(db, url, **{"classification": "malicious", "classification_reason": reason, "threat_label": MB_THREAT,
+                           "hash": hashlib.sha1(data).hexdigest(), **url_fields})
+    content_id = insert_content(db, data, content_dir=content_dir,
+                                **{"file_category": "executable", "magika_label": "elf", **(content or {})})
+    insert_download(db, url, content_id)
+    return content_id
+
+
+def mb_rows(db):
+    return db.execute("SELECT sha256, status, tags FROM malwarebazaar_submissions ORDER BY id").fetchall()
+
+
+@pytest.fixture
+def mb(evaluator2malwarebazaar_mod):
+    """evaluator2malwarebazaar at 1 hour after the factories' NOW."""
+    with freeze_time("2026-01-01T13:00:00+00:00"):
+        yield evaluator2malwarebazaar_mod
+
+
+def test_mb_uploads_sample_confirmed_by_content(mb, http_mock, config, db, content_dir):
+    mb_sample(db, content_dir, data=b"\x7fELF sample")
+    upload = http_mock.post(config.mb_url, json={"query_status": "inserted"})
+
+    mb.evaluator2malwarebazaar()
+    mb.evaluator2malwarebazaar()  # already uploaded, not sent again
+
+    assert upload.call_count == 1
+    request = upload.calls[0].request
+    assert request.headers["Auth-Key"] == "test-mb-key"
+    assert b"\x7fELF sample" in request.body
+    assert b'{"anonymous": 0, "delivery_method": "web_download", "tags": ["elf", "mirai", "gafgyt"]}' in request.body
+    assert mb_rows(db) == [(hashlib.sha256(b"\x7fELF sample").hexdigest(), "ok", '["elf", "mirai", "gafgyt"]')]
+
+
+@pytest.mark.parametrize("sample", [
+    {"reason": "Blacklist check"},                    # URL-level verdicts do not confirm the file
+    {"reason": "VT URL check"},
+    {"reason": "Downloading from malicious URL"},
+    {"reason": "MB file check"},                      # MalwareBazaar already has it
+    {"classification": "miner"},
+    {"content": {"first_seen": "2025-12-20T12:00:00+00:00"}},  # older than 10 days
+    {"content": {"file_category": "html", "magika_label": "html"}},
+    {"threat_label": "worm.mydoom"},                  # policy: no worms / file infectors / adware
+    {"threat_label": "adware.multiplug"},
+    {"content": {"sandbox_info": json.dumps(            # HA family names have no category, its tags do
+        {"hybrid_analysis": {"overview": {"vx_family": "Mydoom", "tags": ["worm"]}}})}},
+    {"content": {"file_path": "/nonexistent/sample"}},
+])
+def test_mb_skips_samples_the_policy_does_not_allow(mb, http_mock, config, db, content_dir, sample):
+    mb_sample(db, content_dir, **sample)
+    upload = http_mock.post(config.mb_url, json={"query_status": "inserted"})
+
+    mb.evaluator2malwarebazaar()
+
+    assert upload.call_count == 0 and mb_rows(db) == []
+
+
+def test_mb_skips_sample_also_served_by_a_harmless_url(mb, http_mock, config, db, content_dir):
+    content_id = mb_sample(db, content_dir)
+    insert_url(db, "http://harmless.test/x86", classification="harmless", classification_reason="VT file check")
+    insert_download(db, "http://harmless.test/x86", content_id)
+    upload = http_mock.post(config.mb_url, json={"query_status": "inserted"})
+
+    mb.evaluator2malwarebazaar()
+
+    assert upload.call_count == 0
+
+
+def test_mb_skips_sample_when_any_url_label_is_excluded(mb, http_mock, config, db, content_dir):
+    content_id = mb_sample(db, content_dir, data=b"sample")  # trojan.mirai/gafgyt
+    insert_url(db, "http://other.test/x86", classification="malicious", classification_reason="Same content",
+               threat_label="worm.mydoom", hash=hashlib.sha1(b"sample").hexdigest())
+    insert_download(db, "http://other.test/x86", content_id)
+    upload = http_mock.post(config.mb_url, json={"query_status": "inserted"})
+
+    mb.evaluator2malwarebazaar()
+
+    assert upload.call_count == 0
+
+
+def test_mb_skips_newer_content_the_evaluator_did_not_classify(mb, http_mock, config, db, content_dir):
+    mb_sample(db, content_dir, data=b"classified sample")
+    newer = insert_content(db, b"newer sample", content_dir=content_dir, file_category="executable")
+    insert_download(db, "http://new.test/x86", newer, fetched_at="2026-01-01T12:30:00+00:00")  # activity_scanner
+    upload = http_mock.post(config.mb_url, json={"query_status": "inserted"})
+
+    mb.evaluator2malwarebazaar()
+
+    assert upload.call_count == 0 and mb_rows(db) == []
+
+
+def test_mb_known_sample_is_not_uploaded_again(mb, http_mock, config, db, content_dir):
+    mb_sample(db, content_dir)
+    upload = http_mock.post(config.mb_url, json={"query_status": "file_already_known"})
+
+    mb.evaluator2malwarebazaar()
+    mb.evaluator2malwarebazaar()
+
+    assert upload.call_count == 1 and [row[1] for row in mb_rows(db)] == ["known"]
+
+
+def test_mb_failed_upload_is_retried_next_run(mb, http_mock, config, db, content_dir):
+    mb_sample(db, content_dir)
+    http_mock.post(config.mb_url, body="<html>502 Bad Gateway</html>", status=502)
+    mb.evaluator2malwarebazaar()
+    http_mock.replace(responses.POST, config.mb_url, json={"query_status": "inserted"})
+
+    mb.evaluator2malwarebazaar()
+
+    assert [row[1] for row in mb_rows(db)] == ["error", "ok"]
+
+
+def test_mb_refused_api_key_stops_the_run(mb, http_mock, config, db, content_dir):
+    mb_sample(db, content_dir, "http://a.test/x86")
+    mb_sample(db, content_dir, "http://b.test/x86")
+    upload = http_mock.post(config.mb_url, json={"query_status": "user_blacklisted"})
+
+    mb.evaluator2malwarebazaar()
+
+    assert upload.call_count == 1 and [row[1] for row in mb_rows(db)] == ["error"]
+
+
+def test_mb_dry_run_uploads_and_stores_nothing(mb, http_mock, config, db, content_dir):
+    mb_sample(db, content_dir)
+    upload = http_mock.post(config.mb_url, json={"query_status": "inserted"})
+
+    mb.evaluator2malwarebazaar(dry_run=True)
+
+    assert upload.call_count == 0 and mb_rows(db) == []
 
 
 # --- evaluator2misp: MISP object of a URL ---

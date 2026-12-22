@@ -13,6 +13,10 @@
 #
 # The migration SQL files are the only part that changes as new versions are released.
 #
+# Name new migrations YYYYMMDD_<topic>.sql (NNN_ are the old numbered ones), so
+# branches developed in parallel never pick the same name; pending migrations are
+# applied by name, so migrations of parallel branches must not depend on each other.
+#
 # Usage: migrate.sh [--check]
 #   --check  only report pending migrations (exit 0 = none, 2 = some), change nothing
 

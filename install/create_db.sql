@@ -218,6 +218,26 @@ CREATE TABLE urlhaus_submissions
 CREATE INDEX idx_urlhaus_subm_url ON urlhaus_submissions(url);
 
 -- ============================================================================
+-- MalwareBazaar upload history (bin/evaluator2malwarebazaar.py)
+-- ============================================================================
+-- One row per content sample handled by the exporter: 'ok' = inserted by
+-- MalwareBazaar, 'error' = upload failed (retried next run), 'known' =
+-- MalwareBazaar already had the sample. Samples (by SHA-256) with an 'ok' /
+-- 'known' row are not uploaded again.
+CREATE TABLE malwarebazaar_submissions
+(
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    content_id    INTEGER REFERENCES content(id) ON DELETE SET NULL,  -- uploaded sample
+    sha256        TEXT NOT NULL,                    -- denormalised digest, dedup survives content deletion
+    submitted_at  TEXT NOT NULL,                    -- ISO timestamp (UTC)
+    tags          TEXT,                             -- JSON list of the submitted tags
+    status        TEXT NOT NULL CHECK (status IN ('ok', 'error', 'known')),
+    response      TEXT                              -- MalwareBazaar response body (truncated)
+);
+
+CREATE INDEX idx_mb_subm_sha256 ON malwarebazaar_submissions(sha256);
+
+-- ============================================================================
 -- activity_scanner run progress
 -- ============================================================================
 -- One row per activity_scanner run; finished_at stays NULL while the run is in

@@ -57,6 +57,7 @@ URL Evaluator is composed of several components:
   * `evaluator` - continuously evaluates stored URLs
 * Outputs
   * `evaluator2urlhaus` - sends malicious URLs to [URLhaus](https://urlhaus.abuse.ch/)
+  * `evaluator2malwarebazaar` - uploads confirmed malware samples to [MalwareBazaar](https://bazaar.abuse.ch/)
   * `evaluator2misp` - sends malicious URLs to MISP
 
 ## MISP integration

@@ -27,6 +27,9 @@ scheduler:
   evaluator2urlhaus:
     hour: 12
     minute: 30
+  evaluator2malwarebazaar:
+    hour: 12
+    minute: 35
   evaluator2misp:
     hour: 12
     minute: 30

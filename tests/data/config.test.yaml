@@ -12,6 +12,7 @@ scheduler:
   activity_scanner: {hour: 12, minute: 5}
   db_cleaner: {hour: 12, minute: 25}
   evaluator2urlhaus: {hour: 12, minute: 30}
+  evaluator2malwarebazaar: {hour: 12, minute: 35}
   evaluator2misp: {hour: 12, minute: 30}
   evaluator2misp_bysource: {hour: 12, minute: 30}
   evaluator2misp_sightings: {hour: 0, minute: 30}

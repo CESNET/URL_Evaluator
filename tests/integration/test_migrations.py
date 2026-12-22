@@ -83,10 +83,12 @@ def main_db_with_data():
     return conn
 
 
-def test_migration_files_are_numbered_in_order():
-    numbers = [os.path.basename(m).split("_", 1)[0] for m in MIGRATIONS]
-    assert all(len(n) == 3 and n.isdigit() for n in numbers), numbers  # name order == apply order
-    assert numbers == [f"{i:03d}" for i in range(1, len(numbers) + 1)]  # no gaps, no duplicates
+def test_migration_files_are_named_in_order():
+    # Old migrations are numbered (001_), new ones dated (YYYYMMDD_) so parallel branches never clash
+    prefixes = [os.path.basename(m).split("_", 1)[0] for m in MIGRATIONS]
+    assert all(p.isdigit() and len(p) in (3, 8) for p in prefixes), prefixes  # name order == apply order
+    numbered = [p for p in prefixes if len(p) == 3]
+    assert numbered == [f"{i:03d}" for i in range(1, len(numbered) + 1)]  # no gaps, no duplicates
 
 
 def test_migrations_give_the_fresh_schema():
@@ -101,11 +103,13 @@ def test_migrations_give_the_fresh_schema():
 
 def test_migrated_db_enforces_the_check_constraints():
     conn = migrate(main_db_with_data())
-    checked = {(t, col) for t in ("urls", "download_observations", "sandbox_submissions", "urlhaus_submissions")
+    checked = {(t, col) for t in ("urls", "download_observations", "sandbox_submissions", "urlhaus_submissions",
+                                   "malwarebazaar_submissions")
                for col in check_constraints(conn, t)}
     assert checked == {("urls", c) for c in ("classification", "reported", "evaluated", "status",
                                               "status_changed", "eval_later")} | {
-        ("download_observations", "change_type"), ("sandbox_submissions", "status"), ("urlhaus_submissions", "status")}
+        ("download_observations", "change_type"), ("sandbox_submissions", "status"), ("urlhaus_submissions", "status"),
+        ("malwarebazaar_submissions", "status")}
 
     conn.execute("INSERT INTO download_observations (url, fetched_at, change_type) "
                  "VALUES ('http://evil.test/a.sh', '2025-03-01', 'content_changed')")
