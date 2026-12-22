@@ -45,12 +45,6 @@ def test_defang_of_nothing(raw):
     assert defang(raw) == ""
 
 
-def test_defang_matches_session_summary():
-    session_summary = pytest.importorskip("common.session_summary")  # untracked copy from the stash
-    for raw, _ in DEFANG_CASES:
-        assert defang(raw) == session_summary.defang(raw), raw
-
-
 @pytest.mark.parametrize(
     "raw, expected",
     [

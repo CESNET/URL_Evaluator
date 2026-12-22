@@ -22,10 +22,8 @@ text is made safe:
   (the model may restore an indicator),
 * ``preview`` - one-line excerpt for log messages.
 
-Based on ``common/session_summary.py`` (defanging, data tag, truncation,
-answer cleaning, log preview), which takes precedence where the two sources
-differ, and on ``scripts/escape_url_for_llm.py`` (URL encoding). Neither of
-them is imported or changed.
+``common/llm/llm_session_summary.py`` uses these functions too, it has no sanitizing
+of its own.
 """
 
 from __future__ import annotations
@@ -44,7 +42,7 @@ TAG_REMOVED = "[tag removed]"
 MAX_UNREADABLE_SHARE = 0.1
 
 # ---------------------------------------------------------------------------
-# Defanging (from common/session_summary.py)
+# Defanging
 # ---------------------------------------------------------------------------
 
 # also already defanged schemes (hxxp://evil.test from the model) so that their host is
@@ -169,7 +167,7 @@ def text_excerpt(data: bytes | None, max_chars: int) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# URL as a value (encoding from scripts/escape_url_for_llm.py)
+# URL as a value
 # ---------------------------------------------------------------------------
 
 # RFC 3986 reserved characters that may stay unencoded (alphanumerics and
@@ -233,7 +231,7 @@ def wrap(text: str, tag: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Answer of the model (from session_summary.parse_response)
+# Answer of the model
 # ---------------------------------------------------------------------------
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
